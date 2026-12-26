@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: abtest-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-abtest}
+      POSTGRES_USER: ${POSTGRES_USER:-abtest}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-abtest_local_only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - abtest_pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-abtest} -d ${POSTGRES_DB:-abtest}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  abtest_pgdata:
