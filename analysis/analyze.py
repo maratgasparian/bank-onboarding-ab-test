@@ -1,0 +1,664 @@
+"""Confirmatory A/B analysis on the documented input contract.
+
+Reads users, experiment_assignments, events and the experiment config.
+Does not depend on a synthetic generator, seed, row counts, or expected effect.
+All reported numbers are computed here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+class AnalysisInputError(ValueError):
+    """Input does not match the contract or the experiment config."""
+
+
+REQUIRED_COLUMNS = {
+    "users": ("user_id", "registered_at"),
+    "experiment_assignments": ("experiment_id", "user_id", "variant", "assigned_at"),
+    "events": ("user_id", "event_name", "event_ts"),
+}
+
+REQUIRED_CONFIG = (
+    "experiment_id",
+    "variants",
+    "planned_allocation",
+    "activation_window_hours",
+    "data_as_of",
+    "activation_events",
+)
+
+TRUE_FLAGS = {"true", "1", "yes", "t", "y"}
+FALSE_FLAGS = {"false", "0", "no", "f", "n"}
+
+
+def _require_columns(frame: pd.DataFrame, table: str) -> None:
+    missing = [col for col in REQUIRED_COLUMNS[table] if col not in frame.columns]
+    if missing:
+        raise AnalysisInputError(
+            f"Table {table} is missing required columns: {', '.join(missing)}."
+        )
+
+
+def _as_utc(series: pd.Series, column: str) -> pd.Series:
+    if pd.api.types.is_datetime64_any_dtype(series):
+        if getattr(series.dt, "tz", None) is None:
+            raise AnalysisInputError(f"Column {column} has timestamps without a timezone.")
+        parsed = series.dt.tz_convert("UTC")
+        if parsed.isna().any():
+            raise AnalysisInputError(f"Column {column} has an empty or unreadable timestamp.")
+        return parsed
+    raw = series.astype(str).str.strip()
+    if raw.eq("").any() or series.isna().any():
+        raise AnalysisInputError(f"Column {column} has an empty or unreadable timestamp.")
+    has_tz = raw.str.contains(r"(?:Z|[+-]\d{2}:?\d{2})$", regex=True)
+    if (~has_tz).any():
+        raise AnalysisInputError(f"Column {column} has timestamps without a timezone.")
+    parsed = pd.to_datetime(raw, utc=True, errors="coerce")
+    if parsed.isna().any():
+        raise AnalysisInputError(f"Column {column} has an empty or unreadable timestamp.")
+    return parsed
+
+
+def _normal_sf_two_sided(z: float) -> float:
+    return math.erfc(abs(z) / math.sqrt(2.0))
+
+
+def _normal_ppf(p: float) -> float:
+    # Acklam approximation, sufficient for confidence-interval quantiles.
+    if not 0.0 < p < 1.0:
+        raise AnalysisInputError("Normal quantile requested outside (0, 1).")
+    a = [
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    ]
+    b = [
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    ]
+    c = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    ]
+    d = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e00,
+        3.754408661907416e00,
+    ]
+    plow = 0.02425
+    phigh = 1 - plow
+    if p < plow:
+        q = math.sqrt(-2 * math.log(p))
+        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1
+        )
+    if p > phigh:
+        q = math.sqrt(-2 * math.log(1 - p))
+        return -(
+            (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
+            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1)
+        )
+    q = p - 0.5
+    r = q * q
+    return (
+        (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
+        / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
+    )
+
+
+def _chi_square_sf_df1(stat: float) -> float:
+    if stat < 0:
+        raise AnalysisInputError("Chi-square statistic is negative.")
+    return math.erfc(math.sqrt(stat / 2.0))
+
+
+def _finite(value: float | None) -> float | None:
+    if value is None:
+        return None
+    if not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict:
+    if n_t <= 0 or n_c <= 0:
+        raise AnalysisInputError("One of the groups has no users for a proportion.")
+    p_t = success_t / n_t
+    p_c = success_c / n_c
+    diff = p_t - p_c
+    se = math.sqrt(p_t * (1 - p_t) / n_t + p_c * (1 - p_c) / n_c)
+    z_crit = _normal_ppf(1 - alpha / 2)
+    if se == 0:
+        z = 0.0 if diff == 0 else math.copysign(math.inf, diff)
+        p_value = 1.0 if diff == 0 else 0.0
+        ci_low = diff
+        ci_high = diff
+    else:
+        z = diff / se
+        p_value = _normal_sf_two_sided(z)
+        ci_low = diff - z_crit * se
+        ci_high = diff + z_crit * se
+    relative = None if p_c == 0 else diff / p_c
+    return {
+        "n_treatment": int(n_t),
+        "n_control": int(n_c),
+        "success_treatment": int(success_t),
+        "success_control": int(success_c),
+        "rate_treatment": p_t,
+        "rate_control": p_c,
+        "absolute_effect": diff,
+        "relative_effect": relative,
+        "standard_error": se,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "z": _finite(z),
+        "p_value": p_value,
+        "alpha": alpha,
+        "significant": bool(p_value < alpha),
+    }
+
+
+def _user_flag(
+    events: pd.DataFrame,
+    users: pd.DataFrame,
+    names: list[str],
+    window: pd.Timedelta,
+    start_offset: pd.Timedelta | None = None,
+    start_exclusive: bool = False,
+) -> pd.Series:
+    if not names:
+        return pd.Series(False, index=users.index)
+    if start_offset is None:
+        start_offset = pd.Timedelta(0)
+    selected = events[events["event_name"].isin(names)].copy()
+    merged = users[["user_id", "assigned_at"]].merge(selected, on="user_id", how="left")
+    start = merged["assigned_at"] + start_offset
+    after_start = merged["event_ts"] > start if start_exclusive else merged["event_ts"] >= start
+    in_window = merged["event_ts"].notna() & after_start & (merged["event_ts"] <= start + window)
+    flagged = set(merged.loc[in_window, "user_id"])
+    return users["user_id"].isin(flagged)
+
+
+def _first_registration_mask(users: pd.DataFrame) -> pd.Series:
+    raw = users["is_first_registration"]
+    if pd.api.types.is_bool_dtype(raw):
+        return raw.fillna(False)
+    text = raw.astype(str).str.strip().str.lower()
+    unknown = ~text.isin(TRUE_FLAGS | FALSE_FLAGS) & raw.notna() & text.ne("") & text.ne("nan")
+    if unknown.any():
+        values = sorted(set(text[unknown]))
+        raise AnalysisInputError(
+            "is_first_registration has values that are not boolean: " + ", ".join(values) + "."
+        )
+    return text.isin(TRUE_FLAGS)
+
+
+def _variant_roles(config: dict) -> tuple[str, str]:
+    variants = list(config["variants"])
+    if len(variants) != 2 or len(set(variants)) != 2:
+        raise AnalysisInputError("The config must list exactly two distinct variants.")
+    control = config.get("control_variant")
+    treatment = config.get("treatment_variant")
+    if control is None and treatment is None:
+        if "control" in variants and "treatment" in variants:
+            return "control", "treatment"
+        raise AnalysisInputError(
+            "Could not tell which variant is control. "
+            "Set control_variant and treatment_variant when the labels are not control and treatment."
+        )
+    if control is None or treatment is None:
+        raise AnalysisInputError("Set both control_variant and treatment_variant, or neither.")
+    if control not in variants or treatment not in variants or control == treatment:
+        raise AnalysisInputError("control_variant and treatment_variant must be the two configured variants.")
+    return str(control), str(treatment)
+
+
+def analyze(
+    users: pd.DataFrame,
+    assignments: pd.DataFrame,
+    events: pd.DataFrame,
+    config: dict,
+) -> dict:
+    missing_cfg = [
+        key
+        for key in REQUIRED_CONFIG
+        if key not in config or config[key] in (None, "", [])
+    ]
+    if missing_cfg:
+        raise AnalysisInputError(
+            "The config is missing required parameters: " + ", ".join(missing_cfg) + "."
+        )
+
+    _require_columns(users, "users")
+    _require_columns(assignments, "experiment_assignments")
+    _require_columns(events, "events")
+
+    alpha = float(config["alpha"]) if config.get("alpha") is not None else 0.05
+    srm_alpha = float(config["srm_alpha"]) if config.get("srm_alpha") is not None else 0.001
+    if not 0 < alpha < 1 or not 0 < srm_alpha < 1:
+        raise AnalysisInputError("alpha and srm_alpha must be between 0 and 1.")
+
+    control, treatment = _variant_roles(config)
+    allocation = config["planned_allocation"]
+    if not isinstance(allocation, dict) or control not in allocation or treatment not in allocation:
+        raise AnalysisInputError("planned_allocation must contain both configured variants.")
+    planned_control = float(allocation[control])
+    planned_treatment = float(allocation[treatment])
+    if not 0 < planned_control < 1 or not 0 < planned_treatment < 1:
+        raise AnalysisInputError("Each planned allocation share must be between 0 and 1.")
+    if not math.isclose(planned_control + planned_treatment, 1.0, abs_tol=1e-6):
+        raise AnalysisInputError("Planned allocation shares must sum to 1.")
+
+    window_hours = float(config["activation_window_hours"])
+    if window_hours <= 0:
+        raise AnalysisInputError("activation_window_hours must be positive.")
+    window = pd.Timedelta(hours=window_hours)
+
+    if isinstance(config["data_as_of"], pd.Timestamp):
+        if config["data_as_of"].tzinfo is None:
+            raise AnalysisInputError("data_as_of must include a timezone.")
+    else:
+        raw_as_of = str(config["data_as_of"]).strip()
+        if not __import__("re").search(r"(?:Z|[+-]\d{2}:?\d{2})$", raw_as_of):
+            raise AnalysisInputError("data_as_of must include a timezone.")
+    data_as_of = pd.to_datetime(config["data_as_of"], utc=True, errors="coerce")
+    if pd.isna(data_as_of):
+        raise AnalysisInputError("data_as_of is unreadable or has no timezone.")
+
+    activation_events = list(config["activation_events"])
+    if not activation_events:
+        raise AnalysisInputError("activation_events is empty.")
+
+    users = users.copy()
+    assignments = assignments.copy()
+    events = events.copy()
+    users["registered_at"] = _as_utc(users["registered_at"], "registered_at")
+    assignments["assigned_at"] = _as_utc(assignments["assigned_at"], "assigned_at")
+    events["event_ts"] = _as_utc(events["event_ts"], "event_ts")
+
+    experiment_id = config["experiment_id"]
+    assigned = assignments[assignments["experiment_id"].astype(str) == str(experiment_id)].copy()
+    if assigned.empty:
+        raise AnalysisInputError(f"No assignments for experiment_id={experiment_id}.")
+    if assigned["user_id"].isna().any() or assigned["variant"].isna().any():
+        raise AnalysisInputError("Assignments contain an empty user_id or variant.")
+    if assigned.duplicated(["experiment_id", "user_id"]).any():
+        raise AnalysisInputError("A user is assigned more than once in this experiment.")
+
+    unknown = sorted(set(assigned["variant"].astype(str)) - {control, treatment})
+    if unknown:
+        raise AnalysisInputError(
+            "Assignments contain variants outside the config: " + ", ".join(map(str, unknown)) + "."
+        )
+
+    notes: list[str] = []
+    if "is_first_registration" in users.columns:
+        eligible_ids = set(users.loc[_first_registration_mask(users), "user_id"])
+    else:
+        first = users.sort_values("registered_at").drop_duplicates("user_id", keep="first")
+        eligible_ids = set(first["user_id"])
+        notes.append(
+            "is_first_registration is absent: the earliest registration of each user_id is treated as the first. "
+            "Repeat accounts of the same person without a shared identifier are not removed."
+        )
+
+    assigned = assigned[assigned["user_id"].isin(eligible_ids)].copy()
+    if assigned.empty:
+        raise AnalysisInputError("No assigned users remain after the eligibility rule.")
+
+    missing_users = sorted(set(assigned["user_id"]) - set(users["user_id"]))
+    if missing_users:
+        raise AnalysisInputError("Some assigned users are missing from the users table.")
+
+    if not events["event_name"].isin(activation_events).any():
+        raise AnalysisInputError(
+            "None of the configured activation events appears in the data: "
+            + ", ".join(map(str, activation_events))
+            + "."
+        )
+
+    experiment_events = events[events["user_id"].isin(set(assigned["user_id"]))]
+
+    n_control = int((assigned["variant"] == control).sum())
+    n_treatment = int((assigned["variant"] == treatment).sum())
+    if n_control == 0 or n_treatment == 0:
+        raise AnalysisInputError("One of the variants has no eligible assigned users.")
+    n_total = n_control + n_treatment
+    expected_control = n_total * planned_control
+    expected_treatment = n_total * planned_treatment
+    srm_stat = (n_control - expected_control) ** 2 / expected_control + (
+        n_treatment - expected_treatment
+    ) ** 2 / expected_treatment
+    srm_p = _chi_square_sf_df1(srm_stat)
+    srm_flag = srm_p < srm_alpha
+
+    window_closed = assigned["assigned_at"] + window <= data_as_of
+    open_windows = int((~window_closed).sum())
+
+    result = {
+        "status": "ok",
+        "experiment_id": experiment_id,
+        "control_variant": control,
+        "treatment_variant": treatment,
+        "n_control": n_control,
+        "n_treatment": n_treatment,
+        "open_windows": open_windows,
+        "srm_statistic": srm_stat,
+        "srm_p_value": srm_p,
+        "srm_alpha": srm_alpha,
+        "srm_flag": bool(srm_flag),
+        "alpha": alpha,
+        "data_source_label": config.get("data_source_label"),
+        "primary": None,
+        "guardrails": {},
+        "diagnostics": {},
+        "decision": None,
+        "notes": notes,
+    }
+
+    if srm_flag:
+        result["status"] = "invalid"
+        result["notes"].append(
+            "The SRM p-value is below the configured threshold. "
+            "The effect is not interpreted until assignment or the pipeline is investigated. "
+            "An SRM signal is not proof of a specific failure."
+        )
+        result["decision"] = {
+            "outcome": "invalid",
+            "recommendation": "Do not interpret the effect.",
+        }
+        return result
+
+    if open_windows:
+        result["status"] = "incomplete"
+        result["notes"].append(
+            "The activation window is not closed for every eligible assigned user. "
+            "The confirmatory effect is not computed. "
+            "Users with an open window are not dropped, because that would shift the population toward earlier cohorts."
+        )
+        result["decision"] = {
+            "outcome": "incomplete",
+            "recommendation": "Do not interpret the effect.",
+        }
+        return result
+
+    assigned["activated"] = _user_flag(experiment_events, assigned, activation_events, window)
+    result["primary"] = _proportion_difference(
+        int(assigned.loc[assigned["variant"] == treatment, "activated"].sum()),
+        n_treatment,
+        int(assigned.loc[assigned["variant"] == control, "activated"].sum()),
+        n_control,
+        alpha,
+    )
+    result["primary"]["role"] = "confirmatory"
+    result["primary"]["metric"] = "ordered_or_clicked_to_activate_card"
+
+    guardrail_specs = {
+        "onboarding_error": ("onboarding_error_events", "increase"),
+        "early_retention": ("retention_events", "decrease"),
+    }
+    for name, (key, harm) in guardrail_specs.items():
+        names = list(config.get(key) or [])
+        if not names:
+            result["guardrails"][name] = {
+                "status": "not_computed",
+                "note": f"{key} is empty, so this guardrail is not calculated.",
+            }
+            continue
+        metric_window = window
+        start_offset = None
+        start_exclusive = False
+        if name == "early_retention":
+            if config.get("retention_window_hours") in (None, ""):
+                raise AnalysisInputError(
+                    "retention_window_hours must be set before early retention is calculated."
+                )
+            retention_hours = float(config["retention_window_hours"])
+            if retention_hours <= 0:
+                raise AnalysisInputError("retention_window_hours must be positive.")
+            metric_window = pd.Timedelta(hours=retention_hours)
+            start_offset = window
+            start_exclusive = True
+            if (assigned["assigned_at"] + window + metric_window > data_as_of).any():
+                result["guardrails"][name] = {
+                    "status": "incomplete",
+                    "note": "The early-retention window is not closed for every eligible assigned user.",
+                }
+                continue
+        if name == "onboarding_error" and not events["event_name"].isin(names).any():
+            result["notes"].append(
+                "No configured onboarding-error event appears in the data. "
+                "This is treated as no onboarding errors, not as a contract error."
+            )
+        flag = _user_flag(
+            experiment_events,
+            assigned,
+            names,
+            metric_window,
+            start_offset,
+            start_exclusive,
+        )
+        stats = _proportion_difference(
+            int(flag[assigned["variant"] == treatment].sum()),
+            n_treatment,
+            int(flag[assigned["variant"] == control].sum()),
+            n_control,
+            alpha,
+        )
+        harmful = stats["absolute_effect"] > 0 if harm == "increase" else stats["absolute_effect"] < 0
+        excludes_zero = stats["ci_low"] > 0 or stats["ci_high"] < 0
+        stats["status"] = "ok"
+        stats["role"] = "guardrail"
+        stats["harm_direction"] = harm
+        stats["worsened"] = bool(harmful and excludes_zero)
+        stats["multiplicity_note"] = (
+            "A guardrail is not a confirmatory hypothesis. Its interval is not adjusted for multiplicity."
+        )
+        stats["safety_note"] = (
+            "If deterioration is not detected, that is not proof that the guardrail did not deteriorate."
+        )
+        result["guardrails"][name] = stats
+
+    for name, key in (
+        ("onboarding_completion", "onboarding_complete_events"),
+        ("successful_card_activation", "successful_activation_events"),
+    ):
+        names = list(config.get(key) or [])
+        if not names:
+            continue
+        if name == "successful_card_activation" and not events["event_name"].isin(names).any():
+            result["diagnostics"][name] = {
+                "status": "not_computed",
+                "note": (
+                    "No configured successful-activation event appears in the data. "
+                    "Success is not inferred from the activation click."
+                ),
+            }
+            continue
+        flag = _user_flag(experiment_events, assigned, names, window)
+        stats = _proportion_difference(
+            int(flag[assigned["variant"] == treatment].sum()),
+            n_treatment,
+            int(flag[assigned["variant"] == control].sum()),
+            n_control,
+            alpha,
+        )
+        stats["status"] = "ok"
+        stats["role"] = "diagnostic"
+        stats["multiplicity_note"] = (
+            "A diagnostic is not a confirmatory hypothesis. Its interval is not adjusted for multiplicity."
+        )
+        result["diagnostics"][name] = stats
+
+    result["decision"] = _decision(result, config)
+    result["notes"].append(
+        "A non-significant primary result does not prove that there is no effect."
+    )
+    result["notes"].append(
+        "Guardrail and diagnostic intervals are not adjusted for multiplicity."
+    )
+    if config.get("data_source_label") == "synthetic":
+        result["notes"].append(
+            "The data source is labeled synthetic. These results are not a real bank outcome."
+        )
+    return result
+
+
+def _decision(result: dict, config: dict) -> dict:
+    primary = result["primary"]
+    worsened = [
+        name
+        for name, stats in result["guardrails"].items()
+        if isinstance(stats, dict) and stats.get("worsened")
+    ]
+    incomplete_guardrails = [
+        name
+        for name, stats in result["guardrails"].items()
+        if isinstance(stats, dict) and stats.get("status") == "incomplete"
+    ]
+    threshold = config.get("practical_significance_threshold")
+    caveat = (
+        "Absence of detected guardrail deterioration is not proof that the guardrails did not deteriorate."
+    )
+    base = {
+        "guardrails_worsened": worsened,
+        "guardrails_incomplete": incomplete_guardrails,
+        "practical_significance_threshold": None if threshold in (None, "") else float(threshold),
+        "caveat": caveat,
+    }
+    if worsened:
+        base["outcome"] = "negative"
+        base["recommendation"] = "Do not roll out. A guardrail deterioration was detected."
+        return base
+    if primary["absolute_effect"] < 0 and primary["significant"]:
+        base["outcome"] = "negative"
+        base["recommendation"] = "Do not roll out. A decrease in the primary metric was detected."
+        return base
+    if threshold in (None, ""):
+        base["outcome"] = "threshold_not_set"
+        base["recommendation"] = (
+            "No rollout recommendation is made, because practical_significance_threshold "
+            "was not fixed in the config before analysis."
+        )
+        return base
+    threshold = float(threshold)
+    if primary["significant"] and primary["absolute_effect"] > 0:
+        if primary["absolute_effect"] >= threshold:
+            if incomplete_guardrails:
+                base["outcome"] = "guardrail_incomplete"
+                base["recommendation"] = (
+                    "Do not roll out yet. The primary effect meets the practical threshold, "
+                    "but a guardrail window is incomplete."
+                )
+                return base
+            base["outcome"] = "positive_and_practically_meaningful"
+            base["recommendation"] = (
+                "Rollout can be considered. The metric is a click, not proven access to the card. "
+                + caveat
+            )
+            return base
+        base["outcome"] = "significant_but_practically_small"
+        base["recommendation"] = "Do not roll out because of statistical significance alone."
+        return base
+    base["outcome"] = "effect_not_detected"
+    base["recommendation"] = (
+        "Keep the current onboarding unless there is another reason to change it. "
+        "A non-significant result is not proof of no effect and not proof of equivalence."
+    )
+    return base
+
+
+def load_table(path: Path) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path)
+    if path.suffix.lower() == ".parquet":
+        return pd.read_parquet(path)
+    raise AnalysisInputError(f"Unsupported table format: {path.name}.")
+
+
+def analyze_directory(input_dir: Path, config: dict) -> dict:
+    """Validate a contract directory, then run the confirmatory analysis."""
+    try:
+        from src.validation import ContractError, load_tables, validate_contract
+    except ImportError as exc:
+        raise AnalysisInputError("src.validation is required to read a contract directory.") from exc
+
+    try:
+        tables = load_tables(input_dir)
+        validate_contract(tables, config)
+    except ContractError as exc:
+        raise AnalysisInputError(str(exc)) from exc
+
+    result = analyze(
+        tables["users"],
+        tables["experiment_assignments"],
+        tables["events"],
+        config,
+    )
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Confirmatory A/B analysis")
+    parser.add_argument("--input", help="Directory with contract CSV tables.")
+    parser.add_argument("--users")
+    parser.add_argument("--assignments")
+    parser.add_argument("--events")
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        if args.input:
+            result = analyze_directory(Path(args.input), config)
+        else:
+            if not (args.users and args.assignments and args.events):
+                raise AnalysisInputError(
+                    "Pass --input with a contract directory, or --users, --assignments and --events."
+                )
+            result = analyze(
+                load_table(Path(args.users)),
+                load_table(Path(args.assignments)),
+                load_table(Path(args.events)),
+                config,
+            )
+    except AnalysisInputError as exc:
+        print(f"Analysis input error: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"Analysis input error: {exc}", file=sys.stderr)
+        return 2
+
+    Path(args.output).write_text(
+        json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

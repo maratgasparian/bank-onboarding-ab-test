@@ -1,0 +1,34 @@
+{
+  "experiment_id": "bank_onboarding_v1",
+  "variants": [
+    "control",
+    "treatment"
+  ],
+  "planned_allocation": {
+    "control": 0.5,
+    "treatment": 0.5
+  },
+  "activation_window_hours": 72,
+  "retention_window_hours": 168,
+  "data_as_of": "2026-01-25T00:59:07Z",
+  "activation_events": [
+    "card_activation_click",
+    "card_delivery_click"
+  ],
+  "onboarding_error_events": [
+    "onboarding_error"
+  ],
+  "retention_events": [
+    "return_meaningful_action"
+  ],
+  "onboarding_complete_events": [
+    "onboarding_complete"
+  ],
+  "successful_activation_events": [
+    "card_activation_success"
+  ],
+  "srm_alpha": 0.001,
+  "data_source_label": "synthetic",
+  "control_variant": "control",
+  "treatment_variant": "treatment"
+}
