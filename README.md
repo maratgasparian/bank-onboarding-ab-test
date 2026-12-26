@@ -16,6 +16,10 @@ Guardrails are the onboarding error rate and early retention. Onboarding complet
 
 The decision rules are fixed before results are read. See [docs/decision_framework.md](docs/decision_framework.md).
 
+## Demo decision
+
+On the included synthetic demo, treatment has a higher share of users who ordered or clicked to activate a card, and the difference is statistically significant. No rollout recommendation is made. The practical-significance threshold was not fixed before analysis, and statistical significance is not practical value. The planned sample size was not registered either, so the fixed horizon cannot be checked against a planned sample. The product reading is in [reports/product_decision.md](reports/product_decision.md).
+
 ## What you need
 
 - Git
@@ -27,15 +31,15 @@ The analysis itself reads CSV files and does not require PostgreSQL.
 ## Run the demo
 
 ```bash
-git clone <repository-url>
-cd <repository-directory>
+git clone https://github.com/maratgasparian/bank-onboarding-ab-test.git
+cd bank-onboarding-ab-test
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 bash scripts/run_demo.sh
 ```
 
-`scripts/run_demo.sh` generates the synthetic demo tables, validates them, and writes `reports/data_quality.json` and `reports/analysis.json`.
+`scripts/run_demo.sh` generates the synthetic demo tables, validates them, and writes `reports/data_quality.json`, `reports/analysis.json`, and the readable report `reports/analysis.md`.
 
 The generator scenarios are `null`, `positive` and `negative`:
 
@@ -54,7 +58,7 @@ Put contract tables in one directory:
 - `events.csv`
 - `experiment_exposures.csv` (optional)
 
-Copy `config/experiment.example.json`, then set the event names, windows, planned allocation, `data_as_of` and `data_source_label` for that extract. Do not change the analysis code to fit one file.
+Copy `config/experiment.example.json`, then set the event names, windows, planned allocation, `data_as_of` and `data_source_label` for that extract. Set `data_source_label` to `real` for a company extract. If a rollout decision is needed, set `practical_significance_threshold` before the analysis. Do not choose that threshold after seeing the result, and do not change the analysis code to fit one file.
 
 ```bash
 python3 -m src.validation --input path/to/extract --config path/to/config.json --report reports/data_quality.json
@@ -77,11 +81,15 @@ Stop the database with `docker compose down`. To delete the local database volum
 
 ## Sample size
 
-The planned sample size is calculated only from planning inputs in the config: `baseline_rate`, `mde`, `alpha`, and `power`. These are not taken from the synthetic demo. If `baseline_rate` or `mde` is missing, the command stops with an error.
+The planned sample size is calculated only from planning inputs in the config: `baseline_rate`, `mde`, `alpha`, and `power`. These are not taken from the synthetic demo. In `config/experiment.example.json`, `baseline_rate` and `mde` are empty, and `alpha` and `power` start at 0.05 and 0.80. If `baseline_rate` or `mde` is missing, the command stops with an error. The design is two-sided.
 
 ```bash
 python3 src/sample_size.py path/to/planning-config.json
 ```
+
+Running this on `config/experiment.example.json` stops on purpose, because `baseline_rate` and `mde` are still empty there. Fill those two fields in a copy of the config before calculating the sample size.
+
+The calculated group sizes can be copied into `planned_n_control` and `planned_n_treatment`. If those fields are set and a group is still short, the confirmatory effect is not computed. If they are empty, the report says that the planned sample was not registered.
 
 `planned_allocation` uses the variant names from `variants`. If those names are not `control` and `treatment`, set `control_variant` and `treatment_variant`. The design is in [docs/experiment_plan.md](docs/experiment_plan.md).
 

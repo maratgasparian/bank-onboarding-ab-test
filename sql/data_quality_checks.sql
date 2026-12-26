@@ -35,3 +35,17 @@ JOIN experiment_assignments a
   ON a.experiment_id = x.experiment_id
  AND a.user_id = x.user_id
 WHERE x.variant_shown <> a.variant;
+
+-- Events whose user is missing from users.
+SELECT e.event_id, e.user_id, e.event_name, e.event_ts
+FROM events e
+LEFT JOIN users u ON u.user_id = e.user_id
+WHERE u.user_id IS NULL;
+
+-- Events later than the extract time.
+-- Pass data_as_of from the experiment config. Do not use the demo date.
+-- psql -v data_as_of='<data_as_of from the config>' -f sql/data_quality_checks.sql
+SELECT event_id, user_id, event_name, event_ts
+FROM events
+WHERE event_ts > TIMESTAMPTZ :'data_as_of';
+

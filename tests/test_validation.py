@@ -113,6 +113,64 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(report["eligible_users"], 2)
         self.assertEqual(report["data_source_label"], "real")
 
+    def test_short_true_flags_are_eligible(self) -> None:
+        write_case(
+            self.root,
+            "user_id,registered_at,is_first_registration\n"
+            "u1,2026-02-01T10:00:00Z,t\n"
+            "u2,2026-02-01T11:00:00Z,y\n"
+            "u3,2026-02-01T12:00:00Z,f\n"
+            "u4,2026-02-01T13:00:00Z,n\n",
+            "experiment_id,user_id,variant,assigned_at\n"
+            "bank_onboarding_v1,u1,control,2026-02-01T10:00:00Z\n"
+            "bank_onboarding_v1,u2,treatment,2026-02-01T11:00:00Z\n"
+            "bank_onboarding_v1,u3,control,2026-02-01T12:00:00Z\n"
+            "bank_onboarding_v1,u4,treatment,2026-02-01T13:00:00Z\n",
+            "event_id,user_id,event_name,event_ts\n"
+            "e1,u1,card_activation_click,2026-02-01T14:00:00Z\n",
+        )
+        report = run(self.root, self.config_path)
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["eligible_users"], 2)
+
+    def test_unknown_first_registration_is_contract_error(self) -> None:
+        write_case(
+            self.root,
+            "user_id,registered_at,is_first_registration\n"
+            "u1,2026-02-01T10:00:00Z,maybe\n"
+            "u2,2026-02-01T11:00:00Z,true\n",
+            "experiment_id,user_id,variant,assigned_at\n"
+            "bank_onboarding_v1,u1,control,2026-02-01T10:00:00Z\n"
+            "bank_onboarding_v1,u2,treatment,2026-02-01T11:00:00Z\n",
+            "event_id,user_id,event_name,event_ts\n"
+            "e1,u2,card_activation_click,2026-02-01T12:00:00Z\n",
+        )
+        with self.assertRaises(ContractError) as ctx:
+            run(self.root, self.config_path)
+        self.assertIn("not boolean", str(ctx.exception))
+
+    def test_orphan_and_late_events_are_warnings(self) -> None:
+        write_case(
+            self.root,
+            "user_id,registered_at\n"
+            "u1,2026-02-01T10:00:00Z\n"
+            "u2,2026-02-01T11:00:00Z\n",
+            "experiment_id,user_id,variant,assigned_at\n"
+            "bank_onboarding_v1,u1,control,2026-02-01T10:00:00Z\n"
+            "bank_onboarding_v1,u2,treatment,2026-02-01T11:00:00Z\n",
+            "event_id,user_id,event_name,event_ts\n"
+            "e1,u1,card_activation_click,2026-02-01T12:00:00Z\n"
+            "e2,missing,card_delivery_click,2026-02-01T12:00:00Z\n"
+            "e3,u2,card_delivery_click,2026-02-11T12:00:00Z\n",
+        )
+        report = run(self.root, self.config_path)
+        self.assertEqual(report["status"], "ok")
+        checks = {item["check"]: item for item in report["findings"]}
+        self.assertEqual(checks["event_without_user"]["severity"], "warning")
+        self.assertEqual(checks["event_without_user"]["count"], 1)
+        self.assertEqual(checks["events_after_data_as_of"]["severity"], "warning")
+        self.assertEqual(checks["events_after_data_as_of"]["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

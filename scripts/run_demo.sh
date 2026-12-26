@@ -12,4 +12,5 @@ python3 analysis/analyze.py \
   --assignments data/synthetic/experiment_assignments.csv \
   --events data/synthetic/events.csv \
   --config config/experiment.demo.json \
-  --output reports/analysis.json
+  --output reports/analysis.json \
+  --markdown reports/analysis.md

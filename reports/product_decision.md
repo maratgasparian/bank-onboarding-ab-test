@@ -2,7 +2,7 @@
 
 **The demo data are synthetic. These findings are not evidence about a real bank.**
 
-Source: `reports/analysis.json` and `reports/data_quality.json` for the synthetic demo scenario `positive`, seed `20261226`.
+Source: `reports/analysis.json`, `reports/analysis.md` and `reports/data_quality.json` for the synthetic demo scenario `positive`, seed `20261226`. `reports/analysis.md` is the English report written from the computed result.
 
 ## What happened
 
@@ -38,7 +38,7 @@ No rollout recommendation is made.
 
 The practical-significance threshold was not fixed in the config before analysis. The code therefore labels the outcome `threshold_not_set`. The result is statistically significant on this synthetic demo, but statistical significance is not practical value. Without a threshold fixed in advance, the case does not decide whether 3.8 percentage points is worth rolling out.
 
-If a threshold is fixed before a later analysis, the same decision framework applies: roll out only if the increase is statistically significant, at least that threshold, and no guardrail deterioration is detected.
+If a threshold is fixed before a later analysis, the same decision framework applies: roll out only if the increase is statistically significant, at least that threshold, and no guardrail deterioration is detected. Absence of detected guardrail deterioration is not proof that the guardrails did not deteriorate.
 
 ## Limitations
 
@@ -46,4 +46,5 @@ If a threshold is fixed before a later analysis, the same decision framework app
 - The primary metric counts a click or a delivery request, not proven card access.
 - Successful activation could not be checked in this demo.
 - 43 exposure mismatches were recorded.
+- The planned sample size was not registered in the config, so the fixed horizon cannot be checked against a planned sample.
 - No business impact or revenue effect is estimated.

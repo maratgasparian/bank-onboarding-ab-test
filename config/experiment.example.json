@@ -30,5 +30,11 @@
   "srm_alpha": 0.001,
   "data_source_label": "synthetic",
   "control_variant": "control",
-  "treatment_variant": "treatment"
+  "treatment_variant": "treatment",
+  "baseline_rate": null,
+  "mde": null,
+  "alpha": 0.05,
+  "power": 0.8,
+  "planned_n_control": null,
+  "planned_n_treatment": null
 }

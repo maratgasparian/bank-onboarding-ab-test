@@ -39,9 +39,6 @@ REQUIRED_CONFIG = (
     "activation_events",
 )
 
-TRUE_FLAGS = {"true", "1", "yes", "t", "y"}
-FALSE_FLAGS = {"false", "0", "no", "f", "n"}
-
 
 def _require_columns(frame: pd.DataFrame, table: str) -> None:
     missing = [col for col in REQUIRED_COLUMNS[table] if col not in frame.columns]
@@ -203,17 +200,12 @@ def _user_flag(
 
 
 def _first_registration_mask(users: pd.DataFrame) -> pd.Series:
-    raw = users["is_first_registration"]
-    if pd.api.types.is_bool_dtype(raw):
-        return raw.fillna(False)
-    text = raw.astype(str).str.strip().str.lower()
-    unknown = ~text.isin(TRUE_FLAGS | FALSE_FLAGS) & raw.notna() & text.ne("") & text.ne("nan")
-    if unknown.any():
-        values = sorted(set(text[unknown]))
-        raise AnalysisInputError(
-            "is_first_registration has values that are not boolean: " + ", ".join(values) + "."
-        )
-    return text.isin(TRUE_FLAGS)
+    from src.validation import ContractError, first_registration_mask
+
+    try:
+        return first_registration_mask(users)
+    except ContractError as exc:
+        raise AnalysisInputError(str(exc)) from exc
 
 
 def _variant_roles(config: dict) -> tuple[str, str]:
@@ -236,6 +228,56 @@ def _variant_roles(config: dict) -> tuple[str, str]:
     return str(control), str(treatment)
 
 
+
+def _validate_loaded_tables(
+    users: pd.DataFrame,
+    assignments: pd.DataFrame,
+    events: pd.DataFrame,
+    config: dict,
+) -> None:
+    """Apply the same contract checks for directory input and separate files."""
+    try:
+        from src.validation import ContractError, validate_contract
+    except ImportError as exc:
+        raise AnalysisInputError("src.validation is required to check the input contract.") from exc
+    tables = {
+        "users": users.copy(),
+        "experiment_assignments": assignments.copy(),
+        "events": events.copy(),
+    }
+    try:
+        validate_contract(tables, config)
+    except ContractError as exc:
+        raise AnalysisInputError(str(exc)) from exc
+    except KeyError as exc:
+        raise AnalysisInputError(f"The input is missing a required contract field: {exc}.") from exc
+
+
+
+def _planned_group_sizes(config: dict) -> tuple[int | None, int | None]:
+    """Optional planned sizes fixed before the analysis.
+
+    Both absent or both null means the planned sample was not registered.
+    One without the other is a config error.
+    """
+    control = config.get("planned_n_control")
+    treatment = config.get("planned_n_treatment")
+    control_missing = control in (None, "")
+    treatment_missing = treatment in (None, "")
+    if control_missing and treatment_missing:
+        return None, None
+    if control_missing or treatment_missing:
+        raise AnalysisInputError(
+            "Set both planned_n_control and planned_n_treatment, or neither."
+        )
+    sizes = []
+    for key, value in (("planned_n_control", control), ("planned_n_treatment", treatment)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or float(value) != int(value) or int(value) <= 0:
+            raise AnalysisInputError(f"{key} must be a positive whole number.")
+        sizes.append(int(value))
+    return sizes[0], sizes[1]
+
+
 def analyze(
     users: pd.DataFrame,
     assignments: pd.DataFrame,
@@ -255,6 +297,7 @@ def analyze(
     _require_columns(users, "users")
     _require_columns(assignments, "experiment_assignments")
     _require_columns(events, "events")
+    _validate_loaded_tables(users, assignments, events, config)
 
     alpha = float(config["alpha"]) if config.get("alpha") is not None else 0.05
     srm_alpha = float(config["srm_alpha"]) if config.get("srm_alpha") is not None else 0.001
@@ -392,12 +435,39 @@ def analyze(
         }
         return result
 
+    planned_n_control, planned_n_treatment = _planned_group_sizes(config)
+    result["planned_n_control"] = planned_n_control
+    result["planned_n_treatment"] = planned_n_treatment
+    if planned_n_control is None:
+        result["planned_sample_registered"] = False
+        result["notes"].append(
+            "The planned sample size was not registered in the config. "
+            "The fixed horizon cannot be checked against a planned sample."
+        )
+    else:
+        result["planned_sample_registered"] = True
+        result["planned_sample_reached"] = (
+            n_control >= planned_n_control and n_treatment >= planned_n_treatment
+        )
+
     if open_windows:
         result["status"] = "incomplete"
         result["notes"].append(
             "The activation window is not closed for every eligible assigned user. "
             "The confirmatory effect is not computed. "
             "Users with an open window are not dropped, because that would shift the population toward earlier cohorts."
+        )
+        result["decision"] = {
+            "outcome": "incomplete",
+            "recommendation": "Do not interpret the effect.",
+        }
+        return result
+
+    if planned_n_control is not None and not result["planned_sample_reached"]:
+        result["status"] = "incomplete"
+        result["notes"].append(
+            "The planned sample size has not been reached. "
+            "The confirmatory effect is not computed, because the fixed horizon is not complete."
         )
         result["decision"] = {
             "outcome": "incomplete",
@@ -621,6 +691,102 @@ def analyze_directory(input_dir: Path, config: dict) -> dict:
     return result
 
 
+
+def _fmt(value: object, digits: int = 4) -> str:
+    if value is None:
+        return "not available"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        return f"{value:.{digits}f}"
+    return str(value)
+
+
+def _metric_lines(name: str, metric: dict | None) -> list[str]:
+    if not metric:
+        return [f"### {name}", "", "Not computed.", ""]
+    if metric.get("status") == "not_computed" or "absolute_effect" not in metric:
+        note = metric.get("note") or metric.get("status") or "Not computed."
+        return [f"### {name}", "", str(note), ""]
+    lines = [
+        f"### {name}",
+        "",
+        f"- Control: {_fmt(metric.get('success_control'))} of {_fmt(metric.get('n_control'))}, rate {_fmt(metric.get('rate_control'))}.",
+        f"- Treatment: {_fmt(metric.get('success_treatment'))} of {_fmt(metric.get('n_treatment'))}, rate {_fmt(metric.get('rate_treatment'))}.",
+        f"- Absolute effect, treatment minus control: {_fmt(metric.get('absolute_effect'))}.",
+        f"- 95% confidence interval: {_fmt(metric.get('ci_low'))} to {_fmt(metric.get('ci_high'))}.",
+        f"- p-value: {_fmt(metric.get('p_value'))}.",
+    ]
+    if "worsened" in metric:
+        lines.append(f"- Deterioration detected: {_fmt(metric.get('worsened'))}.")
+    if metric.get("safety_note"):
+        lines.append(f"- {metric['safety_note']}")
+    lines.append("")
+    return lines
+
+
+def render_markdown(result: dict) -> str:
+    """Render the computed analysis result. Does not recompute any number."""
+    lines = [
+        "# Analysis result",
+        "",
+        f"- Status: `{result.get('status')}`.",
+        f"- Experiment: `{result.get('experiment_id')}`.",
+        f"- Data source label: `{result.get('data_source_label')}`.",
+        f"- Eligible users: control {_fmt(result.get('n_control'))}, treatment {_fmt(result.get('n_treatment'))}.",
+        f"- Open activation windows: {_fmt(result.get('open_windows'))}.",
+        f"- SRM p-value: {_fmt(result.get('srm_p_value'))}, threshold {_fmt(result.get('srm_alpha'))}, flag {_fmt(result.get('srm_flag'))}.",
+    ]
+    if result.get("planned_sample_registered") is False:
+        lines.append("- Planned sample size: not registered in the config.")
+    elif result.get("planned_sample_registered") is True:
+        lines.append(
+            "- Planned sample size: control "
+            + _fmt(result.get("planned_n_control"))
+            + ", treatment "
+            + _fmt(result.get("planned_n_treatment"))
+            + ", reached "
+            + _fmt(result.get("planned_sample_reached"))
+            + "."
+        )
+    lines.append("")
+    if result.get("data_source_label") == "synthetic":
+        lines.extend(
+            [
+                "The data source is labeled synthetic. These results are not a real bank outcome.",
+                "",
+            ]
+        )
+    lines.extend(["## Primary metric", ""])
+    lines.extend(_metric_lines("Ordered or clicked to activate a card", result.get("primary")))
+    lines.extend(["## Guardrails", ""])
+    guardrails = result.get("guardrails") or {}
+    lines.extend(_metric_lines("Onboarding error rate", guardrails.get("onboarding_error")))
+    lines.extend(_metric_lines("Early retention", guardrails.get("early_retention")))
+    lines.extend(["## Diagnostics", ""])
+    diagnostics = result.get("diagnostics") or {}
+    lines.extend(_metric_lines("Onboarding completion", diagnostics.get("onboarding_completion")))
+    lines.extend(_metric_lines("Successful card activation", diagnostics.get("successful_card_activation")))
+    decision = result.get("decision") or {}
+    lines.extend(
+        [
+            "## Decision",
+            "",
+            f"- Outcome: `{decision.get('outcome')}`.",
+            f"- {decision.get('recommendation') or 'No recommendation.'}",
+        ]
+    )
+    if decision.get("caveat"):
+        lines.append(f"- {decision['caveat']}")
+    lines.append("")
+    notes = result.get("notes") or []
+    if notes:
+        lines.extend(["## Notes", ""])
+        lines.extend(f"- {note}" for note in notes)
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Confirmatory A/B analysis")
     parser.add_argument("--input", help="Directory with contract CSV tables.")
@@ -629,6 +795,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--events")
     parser.add_argument("--config", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--markdown", help="Optional English report written from the computed result.")
     args = parser.parse_args(argv)
 
     try:
@@ -657,6 +824,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
+    if args.markdown:
+        Path(args.markdown).write_text(render_markdown(result), encoding="utf-8")
     return 0
 
 

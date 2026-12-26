@@ -74,7 +74,7 @@ Enrollment duration is the time needed to reach the planned sample, plus the act
 
 ## Stopping rule
 
-The horizon is fixed. The test is not stopped the first time \(p < 0.05\). If interim decisions are required, a valid sequential procedure must be designed before the experiment starts. Sequential testing is an additional applied method; it is not part of the course baseline.
+The horizon is fixed. The test is not stopped the first time \(p < 0.05\). If `planned_n_control` and `planned_n_treatment` are set in the config, the confirmatory effect is computed only when each group has reached its planned size. Otherwise the result is incomplete. If those fields are empty, the report says that the planned sample was not registered. The planned sizes are not taken from the synthetic demo. If interim decisions are required, a valid sequential procedure must be designed before the experiment starts. Sequential testing is an additional applied method; it is not part of the course baseline.
 
 ## Primary analysis
 

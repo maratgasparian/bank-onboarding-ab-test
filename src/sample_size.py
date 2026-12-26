@@ -65,11 +65,7 @@ def _variant_roles(config: dict, allocation: dict) -> tuple[str, str]:
 
 
 def sample_size_two_proportions(config: dict) -> dict:
-    """Return planned group sizes for a two-sided or one-sided two-proportion test.
-
-    The project design is two-sided. A one-sided calculation is supported only
-    when the config records test_direction as 'one-sided' before analysis.
-    """
+    """Return planned group sizes for the two-sided two-proportion test."""
     baseline = _require_number(config, "baseline_rate")
     mde = _require_number(config, "mde")
     alpha = _require_number(config, "alpha")
@@ -88,8 +84,10 @@ def sample_size_two_proportions(config: dict) -> dict:
         raise SampleSizeError("power must be between 0 and 1, exclusive.")
 
     direction = config.get("test_direction", "two-sided")
-    if direction not in {"two-sided", "one-sided"}:
-        raise SampleSizeError("test_direction must be 'two-sided' or 'one-sided'.")
+    if direction != "two-sided":
+        raise SampleSizeError(
+            "The experiment design is two-sided. test_direction must be 'two-sided' or omitted."
+        )
 
     allocation = config.get("planned_allocation")
     if not isinstance(allocation, dict):

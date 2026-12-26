@@ -12,7 +12,7 @@ The input is a directory of CSV files with the same tables as `database/schema.s
 | --- | --- | --- | --- |
 | user_id | text | yes | Pseudonymous key. No name, phone, address, or card number. |
 | registered_at | timestamp with timezone | yes | Registration time. |
-| is_first_registration | boolean | no | If the column is absent, each user_id is treated as its own first registration. Repeat accounts of the same person cannot be removed without a shared identifier, and the quality report says so. |
+| is_first_registration | boolean | no | If the column is absent, each user_id is treated as its own first registration. Repeat accounts of the same person cannot be removed without a shared identifier, and the quality report says so. Accepted true values are `true`, `1`, `yes`, `t`, and `y`. Accepted false values are `false`, `0`, `no`, `f`, and `n`. A blank value is not a first registration. Any other value is a contract error. Validation and analysis use this same rule. |
 
 ### experiment_assignments
 
@@ -61,6 +61,9 @@ If this table is absent, the contract still passes, and the quality report says 
 - event lists: activation, onboarding errors, early retention, onboarding completion, successful activation
 - `srm_alpha`: SRM threshold, default 0.001
 - `data_source_label`: `synthetic` or `real`
+- `planned_n_control` and `planned_n_treatment`: optional planned group sizes, fixed before the analysis. If both are set and a group is short of its planned size, the confirmatory effect is not computed. If both are empty, the report says the planned sample was not registered.
+- `baseline_rate` and `mde`: planning inputs for the sample-size calculation. They stay empty until they are set before the experiment. They are not taken from the synthetic demo, and the analysis does not require them.
+- `alpha` and `power`: registered starting values 0.05 and 0.80. A change is allowed only if it is recorded before the analysis.
 - `control_variant` and `treatment_variant`: which variant names are control and treatment. If omitted, the analysis treats the names `control` and `treatment` as those roles. Set them when a company export uses other names.
 
 ## Contract errors
@@ -83,6 +86,8 @@ These do not always stop loading, but they are written to the report:
 - duplicate assignments and duplicate `event_id`;
 - assignments for users who are not in `users`;
 - events before assignment;
+- events whose user is not in `users`;
+- events later than `data_as_of`;
 - SRM: a chi-square test against the planned allocation in the config. A signal means the result is invalid until investigated, not that a specific failure is proven;
 - completeness of the activation window: the confirmatory analysis runs only if every eligible assigned user has `assigned_at` plus the activation window no later than `data_as_of`. Otherwise the result is incomplete;
 - assignment versus exposure mismatch, if `experiment_exposures` is present;

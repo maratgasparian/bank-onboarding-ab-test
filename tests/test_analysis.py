@@ -216,6 +216,91 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["status"], "invalid")
         self.assertIsNone(result["primary"])
 
+    def test_short_true_flags_match_validation(self):
+        users, assignments, events = frames()
+        users = users.copy()
+        users["is_first_registration"] = ["t", "y", "f", "true", "yes", "1"]
+        result = analyze(users, assignments, events, config())
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["n_control"] + result["n_treatment"], 5)
+
+    def test_unknown_first_registration_is_an_input_error(self):
+        users, assignments, events = frames()
+        users = users.copy()
+        users.loc[0, "is_first_registration"] = "maybe"
+        with self.assertRaises(AnalysisInputError) as ctx:
+            analyze(users, assignments, events, config())
+        self.assertIn("not boolean", str(ctx.exception))
+
+    def test_separate_files_use_the_same_contract_checks(self):
+        users, assignments, events = frames()
+        events = events.copy()
+        events.loc[1, "event_id"] = events.loc[0, "event_id"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            users_path = root / "users.csv"
+            assignments_path = root / "experiment_assignments.csv"
+            events_path = root / "events.csv"
+            users.to_csv(users_path, index=False)
+            assignments.to_csv(assignments_path, index=False)
+            events.to_csv(events_path, index=False)
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps(config()), encoding="utf-8")
+            output = root / "result.json"
+            code = main(
+                [
+                    "--users",
+                    str(users_path),
+                    "--assignments",
+                    str(assignments_path),
+                    "--events",
+                    str(events_path),
+                    "--config",
+                    str(config_path),
+                    "--output",
+                    str(output),
+                ]
+            )
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
+
+
+    def test_unregistered_planned_sample_does_not_block_demo(self):
+        users, assignments, events = frames()
+        result = analyze(users, assignments, events, config())
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["planned_sample_registered"])
+        self.assertIsNotNone(result["primary"])
+
+    def test_planned_sample_not_reached_is_incomplete(self):
+        users, assignments, events = frames()
+        result = analyze(
+            users,
+            assignments,
+            events,
+            config(planned_n_control=10, planned_n_treatment=10),
+        )
+        self.assertEqual(result["status"], "incomplete")
+        self.assertFalse(result["planned_sample_reached"])
+        self.assertIsNone(result["primary"])
+        self.assertEqual(result["decision"]["outcome"], "incomplete")
+
+    def test_planned_sample_reached_keeps_confirmatory_result(self):
+        users, assignments, events = frames()
+        result = analyze(
+            users,
+            assignments,
+            events,
+            config(planned_n_control=2, planned_n_treatment=3),
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["planned_sample_reached"])
+        self.assertIsNotNone(result["primary"])
+
+    def test_one_planned_group_size_is_an_error(self):
+        users, assignments, events = frames()
+        with self.assertRaises(AnalysisInputError):
+            analyze(users, assignments, events, config(planned_n_control=2))
 
 if __name__ == "__main__":
     unittest.main()

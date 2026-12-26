@@ -65,5 +65,10 @@ class SampleSizeTests(unittest.TestCase):
         self.assertTrue(math.isclose(result["allocation_ratio_treatment_to_control"], 0.3 / 0.7))
 
 
+    def test_one_sided_direction_is_rejected(self):
+        with self.assertRaises(SampleSizeError):
+            sample_size_two_proportions(base_config(test_direction="one-sided"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,9 +7,9 @@ This is the analysis specification. It does not contain experiment results.
 - All eligible assigned users of the configured `experiment_id`.
 - Analysis follows the original assignment (intention to treat).
 - One row per user. Repeated events from the same user are not separate observations.
-- If `is_first_registration` is present, only users marked true, 1, or yes are eligible. The strings `false` and `0` are not treated as true.
+- If `is_first_registration` is present, only users marked `true`, `1`, `yes`, `t`, or `y` are eligible. The values `false`, `0`, `no`, `f`, and `n` are not treated as true. A blank value is not a first registration. Any other value is a contract error. Validation and analysis use this same rule.
 - If that column is absent, each `user_id` is treated as a first registration, and the report says that repeat accounts of the same person cannot be removed without a shared identifier.
-- The confirmatory effect is computed only when, by `data_as_of`, the activation window is closed for every eligible assigned user. Otherwise the status is `incomplete` and the effect is not computed.
+- The confirmatory effect is computed only when, by `data_as_of`, the activation window is closed for every eligible assigned user. Otherwise the status is `incomplete` and the effect is not computed. If `planned_n_control` and `planned_n_treatment` are set and either group is below its planned size, the status is also `incomplete` and the confirmatory effect is not computed. If those fields are empty, the report says that the planned sample was not registered.
 - Users with an open window are not dropped. Dropping them would shift the population toward earlier cohorts.
 - A mature-cohort analysis is not a substitute for the confirmatory result.
 
@@ -65,17 +65,19 @@ A detected guardrail deterioration blocks rollout even if activation increased.
 
 The analysis reads the contract tables and the experiment config. It does not use the seed, size, shares, or expected effect of a synthetic generator. Variant names, event names, and window lengths come from the config.
 
-The command-line entry point reads a directory of contract CSV files:
+The command-line entry point reads a directory of contract CSV files, or the same tables as separate files. Both paths run the same contract checks.
 
 ```bash
 python -m analysis.analyze --input path/to/data --config path/to/config.json --output path/to/result.json
 ```
 
+`--markdown path/to/report.md` writes the same result as a short English report. The numbers in that report come from the analysis output.
+
 Required columns:
 
 - `users`: `user_id`, `registered_at`. `is_first_registration` is optional.
 - `experiment_assignments`: `experiment_id`, `user_id`, `variant`, `assigned_at`.
-- `events`: `user_id`, `event_name`, `event_ts`.
+- `events`: `event_id`, `user_id`, `event_name`, `event_ts`. `event_id` must be unique.
 - `experiment_exposures` is not required for the primary analysis.
 
 If the variant labels are not `control` and `treatment`, set `control_variant` and `treatment_variant` in the config.

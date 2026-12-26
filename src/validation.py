@@ -32,6 +32,33 @@ class ContractError(Exception):
     """Input does not match the data contract."""
 
 
+TRUE_FLAGS = {"true", "1", "yes", "t", "y"}
+FALSE_FLAGS = {"false", "0", "no", "f", "n"}
+
+
+def first_registration_mask(users: pd.DataFrame) -> pd.Series:
+    """Eligible first registrations. Same rule for validation and analysis.
+
+    Accepted true values: true, 1, yes, t, y.
+    Accepted false values: false, 0, no, f, n.
+    A blank value is not a first registration.
+    Any other value is a contract error.
+    """
+    raw = users["is_first_registration"]
+    if pd.api.types.is_bool_dtype(raw):
+        return raw.fillna(False).astype(bool)
+    text = raw.astype(str).str.strip().str.lower()
+    blank = raw.isna() | text.eq("") | text.eq("nan") | text.eq("<na>")
+    unknown = ~text.isin(TRUE_FLAGS | FALSE_FLAGS) & ~blank
+    if unknown.any():
+        values = sorted(set(text[unknown]))
+        raise ContractError(
+            "is_first_registration has values that are not boolean: " + ", ".join(values) + "."
+        )
+    return text.isin(TRUE_FLAGS)
+
+
+
 def _read_csv(path: Path) -> pd.DataFrame:
     try:
         return pd.read_csv(path, dtype=str, keep_default_na=False)
@@ -191,8 +218,11 @@ def quality_checks(tables: dict[str, pd.DataFrame], config: dict) -> dict:
     eligible = assigned.copy()
     eligibility_note = None
     if "is_first_registration" in users.columns:
-        flags = users.set_index("user_id")["is_first_registration"].astype(str).str.strip().str.lower()
-        eligible = eligible[eligible["user_id"].map(flags).isin(["true", "1", "yes"])]
+        flags = pd.Series(
+            first_registration_mask(users).to_numpy(),
+            index=users["user_id"],
+        )
+        eligible = eligible[eligible["user_id"].map(flags).fillna(False).astype(bool)]
     else:
         eligibility_note = (
             "Column is_first_registration is absent: each user_id is treated as its own first registration. "
@@ -224,6 +254,18 @@ def quality_checks(tables: dict[str, pd.DataFrame], config: dict) -> dict:
     before = merged["assigned_at"].notna() & (merged["event_ts"] < merged["assigned_at"])
     if before.any():
         findings.append({"check": "events_before_assignment", "severity": "warning", "count": int(before.sum())})
+
+    orphan_events = ~events["user_id"].isin(set(users["user_id"]))
+    if orphan_events.any():
+        findings.append(
+            {"check": "event_without_user", "severity": "warning", "count": int(orphan_events.sum())}
+        )
+
+    after_extract = events["event_ts"] > config["_data_as_of"]
+    if after_extract.any():
+        findings.append(
+            {"check": "events_after_data_as_of", "severity": "warning", "count": int(after_extract.sum())}
+        )
 
     window = pd.to_timedelta(float(config["activation_window_hours"]), unit="h")
     closed = eligible["assigned_at"] + window <= config["_data_as_of"]
