@@ -69,12 +69,17 @@ If the input does not match the contract, or none of the configured activation e
 
 ## Optional PostgreSQL
 
+The demo and the analysis do not need PostgreSQL, Docker, or `psql`. They read CSV files.
+
+A repository cannot install Docker on your computer. If you want the optional database, install [Docker Desktop](https://docs.docker.com/get-started/get-docker/) and start it. Then run:
+
 ```bash
-cp .env.example .env
-docker compose up -d
-export DATABASE_URL=postgresql://abtest:abtest_local_only@127.0.0.1:5432/abtest
-bash scripts/load_postgres.sh data/synthetic
+bash scripts/setup_postgres.sh
 ```
+
+That command starts PostgreSQL 16 in Docker Compose and downloads the PostgreSQL image if needed. It loads `data/synthetic`, and generates those demo tables first if they are missing. It uses `psql` inside the container, so you do not install `psql` separately.
+
+If Docker is missing, the script says that PostgreSQL is optional and that the CSV demo still works. It does not stop with `command not found`.
 
 Stop the database with `docker compose down`. To delete the local database volume as well, use `docker compose down -v`.
 
