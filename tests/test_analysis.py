@@ -3,7 +3,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from analysis.analyze import AnalysisInputError, analyze, analyze_directory, main
+from analysis.analyze import (
+    AnalysisInputError,
+    _fisher_exact_two_sided,
+    _newcombe_interval,
+    _normal_ppf,
+    _proportion_difference,
+    analyze,
+    analyze_directory,
+    main,
+    render_markdown,
+)
 
 
 def config(**overrides):
@@ -271,6 +281,18 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertFalse(result["planned_sample_registered"])
         self.assertIsNotNone(result["primary"])
+        self.assertEqual(result["primary"]["role"], "exploratory")
+        self.assertIn("Role: `exploratory`", render_markdown(result))
+
+    def test_exploratory_result_never_gets_rollout_recommendation(self):
+        users, assignments, events = frames()
+        result = analyze(
+            users, assignments, events, config(practical_significance_threshold=0.0)
+        )
+        self.assertEqual(result["primary"]["role"], "exploratory")
+        self.assertIn(
+            result["decision"]["outcome"], {"exploratory_only", "negative"}
+        )
 
     def test_planned_sample_not_reached_is_incomplete(self):
         users, assignments, events = frames()
@@ -296,11 +318,62 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertTrue(result["planned_sample_reached"])
         self.assertIsNotNone(result["primary"])
+        self.assertEqual(result["primary"]["role"], "confirmatory")
+        self.assertIn("Role: `confirmatory`", render_markdown(result))
 
     def test_one_planned_group_size_is_an_error(self):
         users, assignments, events = frames()
         with self.assertRaises(AnalysisInputError):
             analyze(users, assignments, events, config(planned_n_control=2))
+
+
+class ProportionMethodTests(unittest.TestCase):
+    """Reference values come from published examples, not from this code."""
+
+    def test_fisher_matches_tea_tasting_example(self):
+        # Fisher's lady tasting tea, 3 of 4 vs 1 of 4: two-sided p = 34/70.
+        self.assertAlmostEqual(_fisher_exact_two_sided(3, 4, 1, 4), 34 / 70, places=10)
+
+    def test_newcombe_matches_published_example(self):
+        # Newcombe (1998), Statistics in Medicine 17:873-890, 56/70 vs 48/80,
+        # hybrid score interval 0.0524 to 0.3339.
+        low, high = _newcombe_interval(56, 70, 48, 80, _normal_ppf(0.975))
+        self.assertAlmostEqual(low, 0.0524, places=4)
+        self.assertAlmostEqual(high, 0.3339, places=4)
+
+    def test_all_vs_none_in_small_groups_is_not_significant(self):
+        result = _proportion_difference(3, 3, 0, 3, 0.05)
+        self.assertEqual(result["method"], "fisher_exact_newcombe")
+        self.assertAlmostEqual(result["p_value"], 0.1, places=10)
+        self.assertFalse(result["significant"])
+        self.assertLess(result["ci_low"], result["ci_high"])
+
+    def test_zero_successes_in_both_groups(self):
+        result = _proportion_difference(0, 100, 0, 100, 0.05)
+        self.assertEqual(result["method"], "fisher_exact_newcombe")
+        self.assertEqual(result["p_value"], 1.0)
+        self.assertLess(result["ci_low"], 0.0)
+        self.assertGreater(result["ci_high"], 0.0)
+
+    def test_all_successes_in_both_groups(self):
+        result = _proportion_difference(100, 100, 100, 100, 0.05)
+        self.assertEqual(result["method"], "fisher_exact_newcombe")
+        self.assertEqual(result["p_value"], 1.0)
+        self.assertLess(result["ci_low"], 0.0)
+        self.assertGreater(result["ci_high"], 0.0)
+
+    def test_zero_standard_error_with_large_groups_uses_exact_method(self):
+        result = _proportion_difference(50, 50, 0, 50, 0.05)
+        self.assertEqual(result["method"], "fisher_exact_newcombe")
+        self.assertTrue(result["significant"])
+        self.assertLess(result["ci_low"], 1.0)
+
+    def test_usual_group_sizes_keep_normal_test_and_matching_interval(self):
+        result = _proportion_difference(720, 2028, 626, 1972, 0.05)
+        self.assertEqual(result["method"], "normal_unpooled")
+        excludes_zero = result["ci_low"] > 0 or result["ci_high"] < 0
+        self.assertEqual(excludes_zero, result["significant"])
+
 
 if __name__ == "__main__":
     unittest.main()

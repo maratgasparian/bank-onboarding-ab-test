@@ -1,4 +1,4 @@
-"""Confirmatory A/B analysis on the documented input contract.
+"""A/B analysis on the documented input contract.
 
 Reads users, experiment_assignments, events and the experiment config.
 Does not depend on a synthetic generator, seed, row counts, or expected effect.
@@ -140,30 +140,110 @@ def _finite(value: float | None) -> float | None:
     return float(value)
 
 
+SMALL_EXPECTED_COUNT = 5.0
+
+
+def _log_comb(n: int, k: int) -> float:
+    return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+
+def _fisher_exact_two_sided(success_t: int, n_t: int, success_c: int, n_c: int) -> float:
+    """Two-sided Fisher exact p-value for a 2x2 table.
+
+    Sums the probabilities of every table with the same margins whose probability
+    is not larger than the observed one.
+    """
+    total_success = success_t + success_c
+    total = n_t + n_c
+    low = max(0, total_success - n_c)
+    high = min(total_success, n_t)
+    log_denominator = _log_comb(total, total_success)
+
+    def prob(k: int) -> float:
+        return math.exp(
+            _log_comb(n_t, k) + _log_comb(n_c, total_success - k) - log_denominator
+        )
+
+    observed = prob(success_t)
+    p_value = sum(
+        value
+        for value in (prob(k) for k in range(low, high + 1))
+        if value <= observed * (1 + 1e-7)
+    )
+    return min(1.0, p_value)
+
+
+def _wilson_interval(success: int, n: int, z: float) -> tuple[float, float]:
+    rate = success / n
+    denominator = 1 + z * z / n
+    centre = (rate + z * z / (2 * n)) / denominator
+    half = z * math.sqrt(rate * (1 - rate) / n + z * z / (4 * n * n)) / denominator
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def _newcombe_interval(
+    success_t: int, n_t: int, success_c: int, n_c: int, z: float
+) -> tuple[float, float]:
+    """Newcombe hybrid score interval for p_treatment - p_control."""
+    p_t = success_t / n_t
+    p_c = success_c / n_c
+    low_t, high_t = _wilson_interval(success_t, n_t, z)
+    low_c, high_c = _wilson_interval(success_c, n_c, z)
+    diff = p_t - p_c
+    ci_low = diff - math.sqrt((p_t - low_t) ** 2 + (high_c - p_c) ** 2)
+    ci_high = diff + math.sqrt((high_t - p_t) ** 2 + (p_c - low_c) ** 2)
+    return ci_low, ci_high
+
+
+def _small_expected_counts(success_t: int, n_t: int, success_c: int, n_c: int) -> bool:
+    pooled = (success_t + success_c) / (n_t + n_c)
+    expected = (
+        n_t * pooled,
+        n_t * (1 - pooled),
+        n_c * pooled,
+        n_c * (1 - pooled),
+    )
+    return min(expected) < SMALL_EXPECTED_COUNT
+
+
 def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict:
+    """Difference of two proportions, treatment minus control.
+
+    Default: normal approximation with the unpooled standard error for both the
+    test and the interval, so the interval excludes zero iff p < alpha.
+    If any expected cell count is below SMALL_EXPECTED_COUNT, or the unpooled
+    standard error is zero, the p-value is Fisher's exact test and the interval
+    is the Newcombe hybrid score interval. In that case the test and the
+    interval can disagree near the boundary; significance follows the p-value.
+    """
     if n_t <= 0 or n_c <= 0:
         raise AnalysisInputError("One of the groups has no users for a proportion.")
+    success_t = int(success_t)
+    success_c = int(success_c)
+    n_t = int(n_t)
+    n_c = int(n_c)
     p_t = success_t / n_t
     p_c = success_c / n_c
     diff = p_t - p_c
     se = math.sqrt(p_t * (1 - p_t) / n_t + p_c * (1 - p_c) / n_c)
     z_crit = _normal_ppf(1 - alpha / 2)
-    if se == 0:
-        z = 0.0 if diff == 0 else math.copysign(math.inf, diff)
-        p_value = 1.0 if diff == 0 else 0.0
-        ci_low = diff
-        ci_high = diff
+    if se == 0 or _small_expected_counts(success_t, n_t, success_c, n_c):
+        method = "fisher_exact_newcombe"
+        z = None
+        p_value = _fisher_exact_two_sided(success_t, n_t, success_c, n_c)
+        ci_low, ci_high = _newcombe_interval(success_t, n_t, success_c, n_c, z_crit)
     else:
+        method = "normal_unpooled"
         z = diff / se
         p_value = _normal_sf_two_sided(z)
         ci_low = diff - z_crit * se
         ci_high = diff + z_crit * se
     relative = None if p_c == 0 else diff / p_c
     return {
-        "n_treatment": int(n_t),
-        "n_control": int(n_c),
-        "success_treatment": int(success_t),
-        "success_control": int(success_c),
+        "n_treatment": n_t,
+        "n_control": n_c,
+        "success_treatment": success_t,
+        "success_control": success_c,
         "rate_treatment": p_t,
         "rate_control": p_c,
         "absolute_effect": diff,
@@ -175,6 +255,7 @@ def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict
         "p_value": p_value,
         "alpha": alpha,
         "significant": bool(p_value < alpha),
+        "method": method,
     }
 
 
@@ -483,7 +564,19 @@ def analyze(
         n_control,
         alpha,
     )
-    result["primary"]["role"] = "confirmatory"
+    if planned_n_control is None:
+        result["primary"]["role"] = "exploratory"
+        result["primary"]["role_note"] = (
+            "The result is exploratory, because the planned sample size was not registered "
+            "before the analysis. A confirmatory result needs planned_n_control and "
+            "planned_n_treatment fixed in the config and reached by both groups."
+        )
+    else:
+        result["primary"]["role"] = "confirmatory"
+        result["primary"]["role_note"] = (
+            "The result is confirmatory: the activation window is closed for every eligible "
+            "user and both groups reached the planned sample size registered in the config."
+        )
     result["primary"]["metric"] = "ordered_or_clicked_to_activate_card"
 
     guardrail_specs = {
@@ -634,6 +727,13 @@ def _decision(result: dict, config: dict) -> dict:
             "was not fixed in the config before analysis."
         )
         return base
+    if primary.get("role") != "confirmatory":
+        base["outcome"] = "exploratory_only"
+        base["recommendation"] = (
+            "No rollout recommendation is made, because the primary result is exploratory: "
+            "the planned sample size was not registered before analysis."
+        )
+        return base
     threshold = float(threshold)
     if primary["significant"] and primary["absolute_effect"] > 0:
         if primary["absolute_effect"] >= threshold:
@@ -670,7 +770,7 @@ def load_table(path: Path) -> pd.DataFrame:
 
 
 def analyze_directory(input_dir: Path, config: dict) -> dict:
-    """Validate a contract directory, then run the confirmatory analysis."""
+    """Validate a contract directory, then run the analysis."""
     try:
         from src.validation import ContractError, load_tables, validate_contract
     except ImportError as exc:
@@ -702,6 +802,14 @@ def _fmt(value: object, digits: int = 4) -> str:
     return str(value)
 
 
+def _ci_label(metric: dict) -> str:
+    alpha = metric.get("alpha")
+    if not isinstance(alpha, (int, float)):
+        return "The"
+    level = (1 - float(alpha)) * 100
+    return f"{level:g}%"
+
+
 def _metric_lines(name: str, metric: dict | None) -> list[str]:
     if not metric:
         return [f"### {name}", "", "Not computed.", ""]
@@ -714,9 +822,17 @@ def _metric_lines(name: str, metric: dict | None) -> list[str]:
         f"- Control: {_fmt(metric.get('success_control'))} of {_fmt(metric.get('n_control'))}, rate {_fmt(metric.get('rate_control'))}.",
         f"- Treatment: {_fmt(metric.get('success_treatment'))} of {_fmt(metric.get('n_treatment'))}, rate {_fmt(metric.get('rate_treatment'))}.",
         f"- Absolute effect, treatment minus control: {_fmt(metric.get('absolute_effect'))}.",
-        f"- 95% confidence interval: {_fmt(metric.get('ci_low'))} to {_fmt(metric.get('ci_high'))}.",
+        f"- {_ci_label(metric)} confidence interval: {_fmt(metric.get('ci_low'))} to {_fmt(metric.get('ci_high'))}.",
         f"- p-value: {_fmt(metric.get('p_value'))}.",
     ]
+    if metric.get("method") == "fisher_exact_newcombe":
+        lines.append(
+            "- Method: Fisher exact p-value and Newcombe score interval, because expected cell counts are small."
+        )
+    elif metric.get("method") == "normal_unpooled":
+        lines.append("- Method: normal approximation with the unpooled standard error.")
+    if metric.get("role_note"):
+        lines.append(f"- Role: `{metric.get('role')}`. {metric['role_note']}")
     if "worsened" in metric:
         lines.append(f"- Deterioration detected: {_fmt(metric.get('worsened'))}.")
     if metric.get("safety_note"):
@@ -788,7 +904,7 @@ def render_markdown(result: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Confirmatory A/B analysis")
+    parser = argparse.ArgumentParser(description="A/B analysis on the documented input contract")
     parser.add_argument("--input", help="Directory with contract CSV tables.")
     parser.add_argument("--users")
     parser.add_argument("--assignments")

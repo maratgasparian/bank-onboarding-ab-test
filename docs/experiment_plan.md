@@ -80,7 +80,7 @@ The horizon is fixed. The test is not stopped the first time \(p < 0.05\). If `p
 
 - Intention-to-treat: every eligible assigned user, analysed by the original assignment, including users who did not see their variant or did not finish onboarding.
 - A per-protocol or as-treated analysis, if used, is secondary and labelled as potentially biased.
-- The test is a two-sided two-proportion test, or the equivalent chi-square test. Fisher's exact test is used only when expected cell counts are small.
+- The test is a two-sided two-proportion test with the unpooled standard error. If any expected cell count is below 5, the analysis uses Fisher's exact test for the p-value and the Newcombe score interval for the difference. The rule is in [analysis/analysis_plan.md](../analysis/analysis_plan.md).
 - The report includes the absolute difference, the relative difference, the standard error, a confidence interval from the same method as the test, and the p-value.
 - A p-value is the probability, if the null hypothesis and the test assumptions are true, of a statistic at least as extreme as the one observed. It is not the probability that the null hypothesis is true.
 - A non-significant result is a failure to reject the null. It is not proof that there is no effect.

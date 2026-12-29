@@ -9,7 +9,8 @@ This is the analysis specification. It does not contain experiment results.
 - One row per user. Repeated events from the same user are not separate observations.
 - If `is_first_registration` is present, only users marked `true`, `1`, `yes`, `t`, or `y` are eligible. The values `false`, `0`, `no`, `f`, and `n` are not treated as true. A blank value is not a first registration. Any other value is a contract error. Validation and analysis use this same rule.
 - If that column is absent, each `user_id` is treated as a first registration, and the report says that repeat accounts of the same person cannot be removed without a shared identifier.
-- The confirmatory effect is computed only when, by `data_as_of`, the activation window is closed for every eligible assigned user. Otherwise the status is `incomplete` and the effect is not computed. If `planned_n_control` and `planned_n_treatment` are set and either group is below its planned size, the status is also `incomplete` and the confirmatory effect is not computed. If those fields are empty, the report says that the planned sample was not registered.
+- The confirmatory effect is computed only when, by `data_as_of`, the activation window is closed for every eligible assigned user. Otherwise the status is `incomplete` and the effect is not computed. If `planned_n_control` and `planned_n_treatment` are set and either group is below its planned size, the status is also `incomplete` and the confirmatory effect is not computed. If those fields are empty, the report says that the planned sample was not registered, and the primary result is labeled `exploratory`, not `confirmatory`.
+- The primary result is labeled `confirmatory` only when the activation window is closed for every eligible assigned user, `planned_n_control` and `planned_n_treatment` were fixed in the config before the analysis, and both groups reached them. The role is the same in the JSON output and the Markdown report.
 - Users with an open window are not dropped. Dropping them would shift the population toward earlier cohorts.
 - A mature-cohort analysis is not a substitute for the confirmatory result.
 
@@ -27,8 +28,9 @@ The pre-chosen test is a two-sided test of the difference of two proportions, tr
 
 - Absolute effect: `p_T - p_C`.
 - Relative effect: `(p_T - p_C) / p_C`. If `p_C = 0`, the relative effect is undefined and is left empty.
-- The standard error and the confidence interval are unpooled, at level `1 - alpha`.
-- The test statistic uses the same unpooled standard error, so the interval excludes zero if and only if the test rejects the null hypothesis at `alpha`.
+- Default method: normal approximation. The standard error and the confidence interval are unpooled, at level `1 - alpha`. The test statistic uses the same unpooled standard error, so the interval excludes zero if and only if the test rejects the null hypothesis at `alpha`.
+- Small-count method: if any expected cell count of the 2x2 table is below 5 (expected counts use the pooled rate), or the unpooled standard error is zero, the p-value is the two-sided Fisher exact test and the interval is the Newcombe hybrid score interval built from Wilson intervals. Both are computed in pure Python. In this case the interval and the test can disagree near the boundary; significance follows the Fisher p-value. Each result records the method used in `method` (`normal_unpooled` or `fisher_exact_newcombe`).
+- The same rule applies to guardrails and diagnostics. A guardrail deterioration is still defined by its interval, as below.
 - If `alpha` is absent from the config, the registered starting value 0.05 is used.
 - A p-value is the probability, if the null hypothesis is true, of a statistic at least as extreme as the observed one. It is not the probability that the null hypothesis is true.
 - A non-significant result is not proof that there is no effect.
@@ -57,7 +59,7 @@ If the result is both invalid and incomplete, the status is `invalid`.
 
 ## Decision output
 
-If `practical_significance_threshold` is set in the config before analysis, the result includes a decision label from the product decision framework. The threshold is an absolute difference in proportions. If it is not set, the effect is still reported and no rollout recommendation is made.
+If `practical_significance_threshold` is set in the config before analysis, the result includes a decision label from the product decision framework. The threshold is an absolute difference in proportions. If it is not set, the effect is still reported and no rollout recommendation is made. An `exploratory` primary result never gets a rollout recommendation; its decision label is `exploratory_only` unless a guardrail deterioration or a significant decrease of the primary metric was detected.
 
 A detected guardrail deterioration blocks rollout even if activation increased.
 
