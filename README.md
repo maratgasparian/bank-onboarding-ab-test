@@ -16,9 +16,27 @@ Guardrails are the onboarding error rate and early retention. Onboarding complet
 
 The decision rules are fixed before results are read. See [docs/decision_framework.md](docs/decision_framework.md).
 
-## Demo decision
+## Demo result at a glance
 
-On the included synthetic demo, treatment has a higher share of users who ordered or clicked to activate a card, and the difference is statistically significant. No rollout recommendation is made. The practical-significance threshold was not fixed before analysis, and statistical significance is not practical value. The planned sample size was not registered either, so the fixed horizon cannot be checked against a planned sample. The product reading is in [reports/product_decision.md](reports/product_decision.md).
+Synthetic demo, scenario `positive`, seed `20261226`, 4,000 eligible users. All numbers below are written by the code to `reports/analysis.md`.
+
+| Metric | Control | Treatment | Difference, treatment minus control | 95% CI | p-value |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordered or clicked to activate a card (primary) | 31.7% (626 / 1,972) | 35.5% (720 / 2,028) | +3.8 pp | +0.8 to +6.7 pp | 0.012 |
+| Onboarding error rate (guardrail, harm = increase) | 8.2% | 8.8% | +0.6 pp | -1.1 to +2.3 pp | 0.49 |
+| Early retention (guardrail, harm = decrease) | 22.7% | 22.3% | -0.4 pp | -3.0 to +2.2 pp | 0.77 |
+
+![Treatment minus control with 95% confidence intervals for the primary metric and guardrails on the synthetic demo](docs/images/demo_effect_chart.svg)
+
+**Decision: no rollout recommendation.** The primary difference is statistically significant at alpha 0.05, and no guardrail deterioration was detected. That is still not a reason to roll out:
+
+- The practical-significance threshold was not fixed before analysis, so the code labels the outcome `threshold_not_set`. Statistical significance is not practical value, and the threshold must not be chosen after seeing +3.8 pp.
+- The planned sample size was not registered, so the fixed horizon cannot be checked against a planned sample.
+- Not detecting guardrail deterioration does not prove the guardrails are safe.
+- The metric is a click or a delivery request, not proven access to the card.
+- The data are synthetic. This is a demonstration of the process, not a bank outcome.
+
+The full product reading is in [reports/product_decision.md](reports/product_decision.md).
 
 ## What you need
 
@@ -39,7 +57,7 @@ pip install -r requirements.txt
 bash scripts/run_demo.sh
 ```
 
-`scripts/run_demo.sh` generates the synthetic demo tables, validates them, and writes `reports/data_quality.json`, `reports/analysis.json`, and the readable report `reports/analysis.md`.
+`scripts/run_demo.sh` generates the synthetic demo tables, validates them, and writes `reports/data_quality.json`, `reports/analysis.json`, the readable report `reports/analysis.md`, and the chart `reports/effect_chart.svg`. The JSON printed in the terminal is the data-quality check. At the end the script prints where the readable report is.
 
 The generator scenarios are `null`, `positive` and `negative`:
 
@@ -62,7 +80,8 @@ Copy `config/experiment.example.json`, then set the event names, windows, planne
 
 ```bash
 python3 -m src.validation --input path/to/extract --config path/to/config.json --report reports/data_quality.json
-python3 analysis/analyze.py --input path/to/extract --config path/to/config.json --output reports/analysis.json
+python3 analysis/analyze.py --input path/to/extract --config path/to/config.json --output reports/analysis.json --markdown reports/analysis.md
+python3 analysis/plot_results.py --result reports/analysis.json --output reports/effect_chart.svg
 ```
 
 If the input does not match the contract, or none of the configured activation events appear in the data, the run stops with an error that says what is missing. The contract is described in [docs/data_contract.md](docs/data_contract.md).

@@ -2,7 +2,7 @@
 
 **The demo data are synthetic. These findings are not evidence about a real bank.**
 
-Source: `reports/analysis.json`, `reports/analysis.md` and `reports/data_quality.json` for the synthetic demo scenario `positive`, seed `20261226`. `reports/analysis.md` is the English report written from the computed result.
+Source: `reports/analysis.json`, `reports/analysis.md` and `reports/data_quality.json` for the synthetic demo scenario `positive`, seed `20261226`. `reports/analysis.md` is the English report written from the computed result. The chart of differences with confidence intervals is [docs/images/demo_effect_chart.svg](../docs/images/demo_effect_chart.svg); the demo regenerates it as `reports/effect_chart.svg`.
 
 ## What happened
 

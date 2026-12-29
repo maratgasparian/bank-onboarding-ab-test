@@ -14,3 +14,12 @@ python3 analysis/analyze.py \
   --config config/experiment.demo.json \
   --output reports/analysis.json \
   --markdown reports/analysis.md
+python3 analysis/plot_results.py \
+  --result reports/analysis.json \
+  --output reports/effect_chart.svg
+
+echo
+echo "Demo finished. The analysis does not need PostgreSQL."
+echo "Readable report: reports/analysis.md"
+echo "Effect chart:    reports/effect_chart.svg"
+echo "Product reading: reports/product_decision.md"

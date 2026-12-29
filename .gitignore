@@ -8,3 +8,4 @@ reports/*.json
 ABTest_master_brief.md
 ABTest_master_brief_source.md
 reports/analysis.md
+reports/effect_chart.svg
