@@ -31,7 +31,7 @@ Synthetic demo, scenario `positive`, seed `20261226`, 4,000 eligible users. All 
 **Decision: no rollout recommendation.** The primary difference is statistically significant at alpha 0.05, and no guardrail deterioration was detected. That is still not a reason to roll out:
 
 - The practical-significance threshold was not fixed before analysis, so the code labels the outcome `threshold_not_set`. Statistical significance is not practical value, and the threshold must not be chosen after seeing +3.8 pp.
-- The planned sample size was not registered, so the fixed horizon cannot be checked against a planned sample.
+- The planned sample size was not registered, so the primary result is exploratory, not confirmatory, and the fixed horizon cannot be checked against a planned sample.
 - Not detecting guardrail deterioration does not prove the guardrails are safe.
 - The metric is a click or a delivery request, not proven access to the card.
 - The data are synthetic. This is a demonstration of the process, not a bank outcome.
@@ -113,7 +113,7 @@ python3 src/sample_size.py path/to/planning-config.json
 
 Running this on `config/experiment.example.json` stops on purpose, because `baseline_rate` and `mde` are still empty there. Fill those two fields in a copy of the config before calculating the sample size.
 
-The calculated group sizes can be copied into `planned_n_control` and `planned_n_treatment`. If those fields are set and a group is still short, the confirmatory effect is not computed. If they are empty, the report says that the planned sample was not registered.
+The calculated group sizes can be copied into `planned_n_control` and `planned_n_treatment`. If those fields are set and a group is still short, the confirmatory effect is not computed. If they are empty, the effect is computed but labeled exploratory, and the report says that the planned sample was not registered.
 
 `planned_allocation` uses the variant names from `variants`. If those names are not `control` and `treatment`, set `control_variant` and `treatment_variant`. The design is in [docs/experiment_plan.md](docs/experiment_plan.md).
 

@@ -6,7 +6,7 @@ Source: `reports/analysis.json`, `reports/analysis.md` and `reports/data_quality
 
 ## What happened
 
-The confirmatory analysis status is `ok`. The activation window was closed for all 4,000 eligible assigned users. The sample ratio mismatch check did not flag a problem (p = 0.376, threshold 0.001).
+The analysis status is `ok`, and the primary result is labeled `exploratory`, because the planned sample size was not registered before analysis. A result is confirmatory only when the planned group sizes were registered and reached. The activation window was closed for all 4,000 eligible assigned users. The sample ratio mismatch check did not flag a problem (p = 0.376, threshold 0.001).
 
 The primary metric is the share of users who ordered or clicked to activate a card. It is a click, not proven access to the card.
 
@@ -46,5 +46,5 @@ If a threshold is fixed before a later analysis, the same decision framework app
 - The primary metric counts a click or a delivery request, not proven card access.
 - Successful activation could not be checked in this demo.
 - 43 exposure mismatches were recorded.
-- The planned sample size was not registered in the config, so the fixed horizon cannot be checked against a planned sample.
+- The planned sample size was not registered in the config, so the fixed horizon cannot be checked against a planned sample and the primary result is exploratory.
 - No business impact or revenue effect is estimated.
