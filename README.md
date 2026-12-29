@@ -6,15 +6,14 @@ A portfolio case study of a product experiment. A fictional bank tests whether a
 
 This repository is not a production deployment and does not claim a business impact.
 
-## Product question
+## The case in one read
 
-Some new users do not reach the step that lets them get a debit or credit card. The experiment compares the current onboarding (control) with a simplified onboarding (treatment).
-
-The primary metric is the share of eligible assigned users who, at least once in the activation window, clicked "activate card" or "deliver card to address". That is a click, not proven access to the card.
-
-Guardrails are the onboarding error rate and early retention. Onboarding completion and successful card activation, when the data contain it, are diagnostics.
-
-The decision rules are fixed before results are read. See [docs/decision_framework.md](docs/decision_framework.md).
+1. **Problem.** Some newly registered users never reach the step that gets them a debit or credit card.
+2. **Hypothesis.** A simplified onboarding (treatment) changes the share of new users who order a card or click to activate it, compared with the current onboarding (control). The test is two-sided, because simplification can help or hurt.
+3. **Metric.** Primary: the share of eligible assigned users who clicked "activate card" or "deliver card to address" within the activation window. That is a click, not proven access to the card. Guardrails: onboarding error rate and early retention.
+4. **Decision rules, fixed before results.** Roll out only if the primary increase is statistically significant, at least the practical-significance threshold, and no guardrail deterioration is detected. A significant result without a threshold set in advance gives no rollout recommendation. All outcomes are in [docs/decision_framework.md](docs/decision_framework.md).
+5. **Result and decision.** Below: a significant +3.8 pp on synthetic data, and still no rollout.
+6. **Next evidence.** What a real run would need is at the end of the next section.
 
 ## Demo result at a glance
 
@@ -28,20 +27,26 @@ Synthetic demo, scenario `positive`, seed `20261226`, 4,000 eligible users. All 
 
 ![Treatment minus control with 95% confidence intervals for the primary metric and guardrails on the synthetic demo](docs/images/demo_effect_chart.svg)
 
-**Decision: no rollout recommendation.** The primary difference is statistically significant at alpha 0.05, and no guardrail deterioration was detected. That is still not a reason to roll out:
+**Decision: no rollout recommendation.** The primary difference is statistically significant at alpha 0.05, and no guardrail deterioration was detected. That is still not enough:
 
-- The practical-significance threshold was not fixed before analysis, so the code labels the outcome `threshold_not_set`. Statistical significance is not practical value, and the threshold must not be chosen after seeing +3.8 pp.
-- The planned sample size was not registered, so the primary result is exploratory, not confirmatory, and the fixed horizon cannot be checked against a planned sample.
+- No practical-significance threshold was fixed before analysis, so the outcome is `threshold_not_set`. Statistical significance is not practical value, and the threshold must not be chosen after seeing +3.8 pp.
+- No planned sample size was registered, so the result is exploratory, not confirmatory.
 - Not detecting guardrail deterioration does not prove the guardrails are safe.
-- The metric is a click or a delivery request, not proven access to the card.
-- The data are synthetic. This is a demonstration of the process, not a bank outcome.
+- The data are synthetic. This shows the process, not a bank outcome.
+
+**Evidence needed before a real rollout decision:**
+
+- a practical-significance threshold and planned group sizes fixed in the config before the run, with the sample size calculated from the bank's own baseline;
+- a run on the bank's data in the same input format, which is confirmatory only if both groups reach the planned size;
+- a successful-activation event in the data, to see whether more clicks lead to more cards actually activated;
+- an explanation of the exposure mismatches, where the shown variant differed from the assigned one (43 in the demo).
 
 The full product reading is in [reports/product_decision.md](reports/product_decision.md).
 
 ## What you need
 
 - Git
-- Python 3, with `venv`. The project was tested on Python 3.13.
+- Python 3.12, 3.13 or 3.14, with `venv`. CI runs the tests and the demo on all three. Python 3.11 and older are not supported, because the pinned numpy 2.5.5 needs Python 3.12 or newer.
 - Docker with Docker Compose, only if you want the optional PostgreSQL database
 
 The analysis itself reads CSV files and does not require PostgreSQL.

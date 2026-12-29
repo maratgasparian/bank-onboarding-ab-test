@@ -4,6 +4,10 @@
 
 Source: `reports/analysis.json`, `reports/analysis.md` and `reports/data_quality.json` for the synthetic demo scenario `positive`, seed `20261226`. `reports/analysis.md` is the English report written from the computed result. The chart of differences with confidence intervals is [docs/images/demo_effect_chart.svg](../docs/images/demo_effect_chart.svg); the demo regenerates it as `reports/effect_chart.svg`.
 
+## In short
+
+On the synthetic demo, the simplified onboarding raised the share of users who ordered or clicked to activate a card from 31.7% to 35.5%, a statistically significant +3.8 percentage points, and no guardrail deterioration was detected. No rollout is recommended, because no practical-significance threshold or planned sample size was fixed before the analysis. The result is exploratory, and the data are synthetic.
+
 ## What happened
 
 The analysis status is `ok`, and the primary result is labeled `exploratory`, because the planned sample size was not registered before analysis. A result is confirmatory only when the planned group sizes were registered and reached. The activation window was closed for all 4,000 eligible assigned users. The sample ratio mismatch check did not flag a problem (p = 0.376, threshold 0.001).
@@ -48,3 +52,12 @@ If a threshold is fixed before a later analysis, the same decision framework app
 - 43 exposure mismatches were recorded.
 - The planned sample size was not registered in the config, so the fixed horizon cannot be checked against a planned sample and the primary result is exploratory.
 - No business impact or revenue effect is estimated.
+
+## Evidence needed next
+
+- Fix `practical_significance_threshold`, `planned_n_control` and `planned_n_treatment` in the config before the next run. Calculate the group sizes with `src/sample_size.py` from the bank's own baseline, not from this demo.
+- Run the same analysis on the bank's data in the documented input format. The result is confirmatory only if both groups reach the planned size.
+- Record a successful-activation event, so the analysis can show whether more clicks lead to more cards actually activated.
+- Explain the exposure mismatches before relying on the result.
+
+This report estimates no business impact or revenue effect, and none of the items above requires one.
