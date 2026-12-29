@@ -10,7 +10,7 @@ On the synthetic demo, the simplified onboarding raised the share of users who o
 
 ## What happened
 
-The analysis status is `ok`, and the primary result is labeled `exploratory`, because the planned sample size was not registered before analysis. A result is confirmatory only when the planned group sizes were registered and reached. The activation window was closed for all 4,000 eligible assigned users. The sample ratio mismatch check did not flag a problem (p = 0.376, threshold 0.001).
+The analysis status is `ok`, and the primary result is labeled `exploratory`, because the planned sample size was not registered before analysis. A result is confirmatory only when the planned group sizes were registered and reached and every activation window is closed. The activation window was closed for all 4,000 eligible assigned users. The sample ratio mismatch check did not flag a problem (p = 0.376, threshold 0.001).
 
 The primary metric is the share of users who ordered or clicked to activate a card. It is a click, not proven access to the card.
 
@@ -56,7 +56,7 @@ If a threshold is fixed before a later analysis, the same decision framework app
 ## Evidence needed next
 
 - Fix `practical_significance_threshold`, `planned_n_control` and `planned_n_treatment` in the config before the next run. Calculate the group sizes with `src/sample_size.py` from the bank's own baseline, not from this demo.
-- Run the same analysis on the bank's data in the documented input format. The result is confirmatory only if both groups reach the planned size.
+- Run the same analysis on the bank's data in the documented input format. The result is confirmatory only if both groups reach the planned size and every activation window is closed.
 - Record a successful-activation event, so the analysis can show whether more clicks lead to more cards actually activated.
 - Explain the exposure mismatches before relying on the result.
 

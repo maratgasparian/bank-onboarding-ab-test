@@ -37,7 +37,7 @@ Synthetic demo, scenario `positive`, seed `20261226`, 4,000 eligible users. All 
 **Evidence needed before a real rollout decision:**
 
 - a practical-significance threshold and planned group sizes fixed in the config before the run, with the sample size calculated from the bank's own baseline;
-- a run on the bank's data in the same input format, which is confirmatory only if both groups reach the planned size;
+- a run on the bank's data in the same input format, which is confirmatory only if both groups reach the planned size and every activation window is closed;
 - a successful-activation event in the data, to see whether more clicks lead to more cards actually activated;
 - an explanation of the exposure mismatches, where the shown variant differed from the assigned one (43 in the demo).
 
@@ -121,6 +121,10 @@ Running this on `config/experiment.example.json` stops on purpose, because `base
 The calculated group sizes can be copied into `planned_n_control` and `planned_n_treatment`. If those fields are set and a group is still short, the confirmatory effect is not computed. If they are empty, the effect is computed but labeled exploratory, and the report says that the planned sample was not registered.
 
 `planned_allocation` uses the variant names from `variants`. If those names are not `control` and `treatment`, set `control_variant` and `treatment_variant`. The design is in [docs/experiment_plan.md](docs/experiment_plan.md).
+
+## Method validation
+
+`python3 analysis/simulate_methods.py` checks the false-positive rate, power and interval coverage of the analysis method by simulation, with illustrative rates rather than a bank baseline. This is a check of the method, not an experiment result. Results: [docs/method_validation.md](docs/method_validation.md).
 
 ## Tests
 
