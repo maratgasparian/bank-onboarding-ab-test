@@ -84,3 +84,7 @@ Required columns:
 - `experiment_exposures` is not required for the primary analysis.
 
 If the variant labels are not `control` and `treatment`, set `control_variant` and `treatment_variant` in the config.
+
+## Method validation
+
+The two-proportion method is checked by simulation in `analysis/simulate_methods.py`, separately from the demo. It calls the same function that computes the report and checks the false-positive rate, power at the group size from `src/sample_size.py`, interval coverage, and the switch to Fisher's exact test near the threshold. Rates, effects and group sizes there are illustrative simulation assumptions. The acceptance bounds, seed and number of replications are fixed in the script. Results and limitations are in [docs/method_validation.md](../docs/method_validation.md).
