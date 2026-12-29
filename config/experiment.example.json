@@ -28,6 +28,7 @@
     "card_activation_success"
   ],
   "srm_alpha": 0.001,
+  "small_expected_count_threshold": 5,
   "data_source_label": "synthetic",
   "control_variant": "control",
   "treatment_variant": "treatment",

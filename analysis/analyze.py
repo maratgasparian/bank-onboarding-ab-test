@@ -195,7 +195,9 @@ def _newcombe_interval(
     return ci_low, ci_high
 
 
-def _small_expected_counts(success_t: int, n_t: int, success_c: int, n_c: int) -> bool:
+def _small_expected_counts(
+    success_t: int, n_t: int, success_c: int, n_c: int, threshold: float = SMALL_EXPECTED_COUNT
+) -> bool:
     pooled = (success_t + success_c) / (n_t + n_c)
     expected = (
         n_t * pooled,
@@ -203,18 +205,27 @@ def _small_expected_counts(success_t: int, n_t: int, success_c: int, n_c: int) -
         n_c * pooled,
         n_c * (1 - pooled),
     )
-    return min(expected) < SMALL_EXPECTED_COUNT
+    return min(expected) < threshold
 
 
-def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict:
+def _proportion_difference(
+    success_t,
+    n_t,
+    success_c,
+    n_c,
+    alpha: float,
+    small_count_threshold: float = SMALL_EXPECTED_COUNT,
+) -> dict:
     """Difference of two proportions, treatment minus control.
 
-    Default: normal approximation with the unpooled standard error for both the
-    test and the interval, so the interval excludes zero iff p < alpha.
-    If any expected cell count is below SMALL_EXPECTED_COUNT, or the unpooled
-    standard error is zero, the p-value is Fisher's exact test and the interval
-    is the Newcombe hybrid score interval. In that case the test and the
-    interval can disagree near the boundary; significance follows the p-value.
+    Default: two-sided z-test with the pooled proportion (equivalent to the
+    2x2 chi-square test) for the p-value, and a Wald interval with the
+    unpooled standard error.
+    If any expected cell count is below small_count_threshold, or a standard
+    error is zero, the p-value is Fisher's exact test and the interval is the
+    Newcombe hybrid score interval.
+    The p-value and the interval use different standard errors, so they can
+    disagree near the boundary. Significance always follows the p-value.
     """
     if n_t <= 0 or n_c <= 0:
         raise AnalysisInputError("One of the groups has no users for a proportion.")
@@ -227,14 +238,20 @@ def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict
     diff = p_t - p_c
     se = math.sqrt(p_t * (1 - p_t) / n_t + p_c * (1 - p_c) / n_c)
     z_crit = _normal_ppf(1 - alpha / 2)
-    if se == 0 or _small_expected_counts(success_t, n_t, success_c, n_c):
+    pooled = (success_t + success_c) / (n_t + n_c)
+    se_pooled = math.sqrt(pooled * (1 - pooled) * (1 / n_t + 1 / n_c))
+    if (
+        se == 0
+        or se_pooled == 0
+        or _small_expected_counts(success_t, n_t, success_c, n_c, small_count_threshold)
+    ):
         method = "fisher_exact_newcombe"
         z = None
         p_value = _fisher_exact_two_sided(success_t, n_t, success_c, n_c)
         ci_low, ci_high = _newcombe_interval(success_t, n_t, success_c, n_c, z_crit)
     else:
-        method = "normal_unpooled"
-        z = diff / se
+        method = "pooled_z_wald"
+        z = diff / se_pooled
         p_value = _normal_sf_two_sided(z)
         ci_low = diff - z_crit * se
         ci_high = diff + z_crit * se
@@ -249,6 +266,7 @@ def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict
         "absolute_effect": diff,
         "relative_effect": relative,
         "standard_error": se,
+        "standard_error_pooled": se_pooled,
         "ci_low": ci_low,
         "ci_high": ci_high,
         "z": _finite(z),
@@ -256,6 +274,7 @@ def _proportion_difference(success_t, n_t, success_c, n_c, alpha: float) -> dict
         "alpha": alpha,
         "significant": bool(p_value < alpha),
         "method": method,
+        "small_count_threshold": small_count_threshold,
     }
 
 
@@ -382,6 +401,13 @@ def analyze(
 
     alpha = float(config["alpha"]) if config.get("alpha") is not None else 0.05
     srm_alpha = float(config["srm_alpha"]) if config.get("srm_alpha") is not None else 0.001
+    small_count_threshold = (
+        float(config["small_expected_count_threshold"])
+        if config.get("small_expected_count_threshold") not in (None, "")
+        else SMALL_EXPECTED_COUNT
+    )
+    if not small_count_threshold > 0:
+        raise AnalysisInputError("small_expected_count_threshold must be positive.")
     if not 0 < alpha < 1 or not 0 < srm_alpha < 1:
         raise AnalysisInputError("alpha and srm_alpha must be between 0 and 1.")
 
@@ -563,6 +589,7 @@ def analyze(
         int(assigned.loc[assigned["variant"] == control, "activated"].sum()),
         n_control,
         alpha,
+        small_count_threshold,
     )
     if planned_n_control is None:
         result["primary"]["role"] = "exploratory"
@@ -630,6 +657,7 @@ def analyze(
             int(flag[assigned["variant"] == control].sum()),
             n_control,
             alpha,
+            small_count_threshold,
         )
         harmful = stats["absolute_effect"] > 0 if harm == "increase" else stats["absolute_effect"] < 0
         excludes_zero = stats["ci_low"] > 0 or stats["ci_high"] < 0
@@ -668,6 +696,7 @@ def analyze(
             int(flag[assigned["variant"] == control].sum()),
             n_control,
             alpha,
+            small_count_threshold,
         )
         stats["status"] = "ok"
         stats["role"] = "diagnostic"
@@ -829,8 +858,19 @@ def _metric_lines(name: str, metric: dict | None) -> list[str]:
         lines.append(
             "- Method: Fisher exact p-value and Newcombe score interval, because expected cell counts are small."
         )
-    elif metric.get("method") == "normal_unpooled":
-        lines.append("- Method: normal approximation with the unpooled standard error.")
+    elif metric.get("method") == "pooled_z_wald":
+        lines.append(
+            "- Method: two-sided z-test with the pooled proportion; Wald interval with the unpooled standard error."
+        )
+    ci_low, ci_high = metric.get("ci_low"), metric.get("ci_high")
+    if isinstance(ci_low, float) and isinstance(ci_high, float) and "significant" in metric:
+        excludes_zero = ci_low > 0 or ci_high < 0
+        if excludes_zero != bool(metric["significant"]):
+            lines.append(
+                "- The interval and the test disagree here. They use different methods, which can happen "
+                "in small groups or near the boundary. Significance follows the p-value; "
+                "for a guardrail, deterioration is decided by the interval."
+            )
     if metric.get("role_note"):
         lines.append(f"- Role: `{metric.get('role')}`. {metric['role_note']}")
     if "worsened" in metric:

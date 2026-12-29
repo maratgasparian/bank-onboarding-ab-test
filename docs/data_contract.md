@@ -60,6 +60,7 @@ If this table is absent, the contract still passes, and the quality report says 
 - `data_as_of`: the moment the data were extracted
 - event lists: activation, onboarding errors, early retention, onboarding completion, successful activation
 - `srm_alpha`: SRM threshold, default 0.001
+- `small_expected_count_threshold`: if any expected cell count of a 2x2 table is below this value, the analysis uses Fisher's exact test and the Newcombe interval; default 5
 - `data_source_label`: `synthetic` or `real`
 - `planned_n_control` and `planned_n_treatment`: optional planned group sizes, fixed before the analysis. If both are set and a group is short of its planned size, the confirmatory effect is not computed. If both are empty, the report says the planned sample was not registered.
 - `baseline_rate` and `mde`: planning inputs for the sample-size calculation. `mde` is a positive absolute difference in proportions. They stay empty until they are set before the experiment. They are not taken from the synthetic demo, and the analysis does not require them.

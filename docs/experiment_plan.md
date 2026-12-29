@@ -80,8 +80,8 @@ The horizon is fixed. The test is not stopped the first time \(p < 0.05\). If `p
 
 - Intention-to-treat: every eligible assigned user, analysed by the original assignment, including users who did not see their variant or did not finish onboarding.
 - A per-protocol or as-treated analysis, if used, is secondary and labelled as potentially biased.
-- The test is a two-sided two-proportion test with the unpooled standard error. If any expected cell count is below 5, the analysis uses Fisher's exact test for the p-value and the Newcombe score interval for the difference. The rule is in [analysis/analysis_plan.md](../analysis/analysis_plan.md).
-- The report includes the absolute difference, the relative difference, the standard error, a confidence interval from the same method as the test, and the p-value.
+- The test is a two-sided two-proportion z-test with the pooled proportion, equivalent to the chi-square test; the interval uses the unpooled standard error. If any expected cell count is below `small_expected_count_threshold` (5 in the configs), the analysis uses Fisher's exact test for the p-value and the Newcombe score interval for the difference. The rule is in [analysis/analysis_plan.md](../analysis/analysis_plan.md).
+- The report includes the absolute difference, the relative difference, the standard error, a confidence interval, the p-value, and the method used. The interval and the test use different standard errors, so they can disagree near the boundary or in small groups; the report then says so. For the primary metric, significance follows the p-value. For a guardrail, deterioration is decided by the interval.
 - A p-value is the probability, if the null hypothesis and the test assumptions are true, of a statistic at least as extreme as the one observed. It is not the probability that the null hypothesis is true.
 - A non-significant result is a failure to reject the null. It is not proof that there is no effect.
 

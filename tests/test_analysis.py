@@ -348,6 +348,14 @@ class ProportionMethodTests(unittest.TestCase):
         self.assertFalse(result["significant"])
         self.assertLess(result["ci_low"], result["ci_high"])
 
+    def test_report_flags_interval_and_test_disagreement(self):
+        from analysis.analyze import _metric_lines
+
+        text = "\n".join(_metric_lines("Primary", _proportion_difference(3, 3, 0, 3, 0.05)))
+        self.assertIn("The interval and the test disagree here", text)
+        usual = "\n".join(_metric_lines("Primary", _proportion_difference(720, 2028, 626, 1972, 0.05)))
+        self.assertNotIn("disagree", usual)
+
     def test_zero_successes_in_both_groups(self):
         result = _proportion_difference(0, 100, 0, 100, 0.05)
         self.assertEqual(result["method"], "fisher_exact_newcombe")
@@ -368,11 +376,34 @@ class ProportionMethodTests(unittest.TestCase):
         self.assertTrue(result["significant"])
         self.assertLess(result["ci_low"], 1.0)
 
-    def test_usual_group_sizes_keep_normal_test_and_matching_interval(self):
-        result = _proportion_difference(720, 2028, 626, 1972, 0.05)
-        self.assertEqual(result["method"], "normal_unpooled")
-        excludes_zero = result["ci_low"] > 0 or result["ci_high"] < 0
-        self.assertEqual(excludes_zero, result["significant"])
+    def test_usual_group_sizes_use_pooled_z_equal_to_chi_square(self):
+        import math
+
+        result = _proportion_difference(56, 70, 48, 80, 0.05)
+        self.assertEqual(result["method"], "pooled_z_wald")
+        # Independent Pearson chi-square on the same 2x2 table.
+        observed = [[56, 14], [48, 32]]
+        rows = [70, 80]
+        cols = [104, 46]
+        total = 150
+        chi_square = sum(
+            (observed[i][j] - rows[i] * cols[j] / total) ** 2 / (rows[i] * cols[j] / total)
+            for i in range(2)
+            for j in range(2)
+        )
+        self.assertAlmostEqual(result["z"] ** 2, chi_square, places=10)
+        self.assertAlmostEqual(
+            result["p_value"], math.erfc(math.sqrt(chi_square / 2)), places=12
+        )
+        diff = 56 / 70 - 48 / 80
+        se = math.sqrt(0.8 * 0.2 / 70 + 0.6 * 0.4 / 80)
+        self.assertAlmostEqual(result["ci_low"], diff - _normal_ppf(0.975) * se, places=12)
+
+    def test_small_count_threshold_comes_from_config(self):
+        self.assertEqual(
+            _proportion_difference(56, 70, 48, 80, 0.05, 25.0)["method"],
+            "fisher_exact_newcombe",
+        )
 
 
 if __name__ == "__main__":
