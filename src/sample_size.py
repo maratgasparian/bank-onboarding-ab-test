@@ -73,8 +73,12 @@ def sample_size_two_proportions(config: dict) -> dict:
 
     if not 0 < baseline < 1:
         raise SampleSizeError("baseline_rate must be between 0 and 1, exclusive.")
-    if mde == 0:
-        raise SampleSizeError("mde must be a non-zero absolute difference in proportions.")
+    if mde <= 0:
+        raise SampleSizeError(
+            "mde must be a positive absolute difference in proportions. "
+            "It is the smallest increase over baseline_rate the experiment is planned to detect; "
+            "the test itself stays two-sided."
+        )
     treatment_rate = baseline + mde
     if not 0 < treatment_rate < 1:
         raise SampleSizeError("baseline_rate + mde must stay between 0 and 1, exclusive.")

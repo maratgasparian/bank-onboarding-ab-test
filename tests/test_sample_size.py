@@ -41,6 +41,18 @@ class SampleSizeTests(unittest.TestCase):
         self.assertEqual(result["n_total"], result["n_control"] + result["n_treatment"])
         self.assertGreater(result["n_control"], 0)
 
+    def test_negative_mde_is_rejected(self):
+        with self.assertRaises(SampleSizeError):
+            sample_size_two_proportions(base_config(mde=-0.05))
+
+    def test_zero_mde_is_rejected(self):
+        with self.assertRaises(SampleSizeError):
+            sample_size_two_proportions(base_config(mde=0))
+
+    def test_treatment_rate_at_boundary_is_rejected(self):
+        with self.assertRaises(SampleSizeError):
+            sample_size_two_proportions(base_config(baseline_rate=0.95, mde=0.05))
+
     def test_smaller_mde_needs_more_users(self):
         large = sample_size_two_proportions(base_config(mde=0.05))
         small = sample_size_two_proportions(base_config(mde=0.02))

@@ -55,7 +55,7 @@ $$
 n_C = \frac{\left(z_{1-\alpha/2} + z_{1-\beta}\right)^2 \left[p_C(1-p_C) + p_T(1-p_T)/k\right]}{(p_T - p_C)^2}
 $$
 
-where \(k = n_T / n_C\) is the planned treatment-to-control allocation ratio, and \(p_T = p_C + \delta\). Here \(\delta\) is the MDE as an absolute difference in proportions. The treatment size is \(n_T = k \, n_C\). For 50/50 allocation, \(k = 1\).
+where \(k = n_T / n_C\) is the planned treatment-to-control allocation ratio, and \(p_T = p_C + \delta\). Here \(\delta\) is the MDE as an absolute difference in proportions. The MDE is entered as a positive number: the smallest increase over the baseline the experiment is planned to detect. The test itself stays two-sided, so a decrease of the same size is also detected. A zero or negative `mde` stops the calculation with an error. The treatment size is \(n_T = k \, n_C\). For 50/50 allocation, \(k = 1\).
 
 Inputs, all from the planning config and not from the synthetic generator:
 

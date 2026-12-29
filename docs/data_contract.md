@@ -62,7 +62,7 @@ If this table is absent, the contract still passes, and the quality report says 
 - `srm_alpha`: SRM threshold, default 0.001
 - `data_source_label`: `synthetic` or `real`
 - `planned_n_control` and `planned_n_treatment`: optional planned group sizes, fixed before the analysis. If both are set and a group is short of its planned size, the confirmatory effect is not computed. If both are empty, the report says the planned sample was not registered.
-- `baseline_rate` and `mde`: planning inputs for the sample-size calculation. They stay empty until they are set before the experiment. They are not taken from the synthetic demo, and the analysis does not require them.
+- `baseline_rate` and `mde`: planning inputs for the sample-size calculation. `mde` is a positive absolute difference in proportions. They stay empty until they are set before the experiment. They are not taken from the synthetic demo, and the analysis does not require them.
 - `alpha` and `power`: registered starting values 0.05 and 0.80. A change is allowed only if it is recorded before the analysis.
 - `control_variant` and `treatment_variant`: which variant names are control and treatment. If omitted, the analysis treats the names `control` and `treatment` as those roles. Set them when a company export uses other names.
 
